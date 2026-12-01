@@ -16,6 +16,7 @@ Slipstra keeps your apps, settings, extensions, look, files and developer enviro
 | `crates/catalog`  | Loads and validates the cross-OS app catalog                          |
 | `crates/vault`    | Personal vault: item encryption, item keys, device approval, recovery |
 | `crates/account`  | Sign-in, device approval and key storage on the device                |
+| `crates/sync`     | Sync client: local replica, merge, encrypted push and pull            |
 | `crates/apply`    | Apply engine: dry run, snapshots, rollback, Timeline, undo            |
 | `apps/desktop`    | Desktop app (Tauri 2, React)                                          |
 | `apps/api`        | Cloudflare Worker API and the per-account `SyncHub` Durable Object    |
@@ -43,6 +44,8 @@ cargo run -p slipstra-cli -- apply profile.json   # apply; every change is snaps
 cargo run -p slipstra-cli -- timeline
 cargo run -p slipstra-cli -- undo
 cargo run -p slipstra-cli -- signin you@example.com   # then: account, devices, approve <id>, recover, signout
+cargo run -p slipstra-cli -- edit items.json     # change synced items; applied here and on your other computers
+cargo run -p slipstra-cli -- sync
 pnpm --filter @slipstra/desktop tauri dev
 pnpm --filter @slipstra/api dev          # local Worker + Durable Object
 ```

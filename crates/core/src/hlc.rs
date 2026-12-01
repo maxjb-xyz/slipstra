@@ -77,6 +77,18 @@ impl HlcClock {
         }
     }
 
+    /// Resume a clock from its last stamp, so stamps stay monotonic across restarts.
+    pub fn resume(node: impl Into<String>, last: Option<Hlc>) -> Self {
+        Self {
+            node: node.into(),
+            last,
+        }
+    }
+
+    pub fn last(&self) -> Option<&Hlc> {
+        self.last.as_ref()
+    }
+
     /// Stamp a local event at wall-clock time `now_millis`.
     pub fn tick(&mut self, now_millis: u64) -> Hlc {
         let next = match &self.last {

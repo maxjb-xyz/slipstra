@@ -60,6 +60,13 @@ pub enum Request {
         code: String,
     },
     SignOut,
+    /// Change synced items from this computer: stamped, pushed to the other computers and
+    /// applied here.
+    Edit {
+        items: Vec<Item>,
+    },
+    /// Sync connection state and the synced profile.
+    SyncStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +103,10 @@ pub enum Response {
     },
     Devices {
         devices: serde_json::Value,
+    },
+    Sync {
+        status: serde_json::Value,
+        items: serde_json::Value,
     },
     Ok,
     Error {
