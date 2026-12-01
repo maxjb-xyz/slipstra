@@ -1,0 +1,389 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+use slipstra_core::layers::DeviceContext;
+use slipstra_core::plan::Action;
+use slipstra_core::{Category, Item, Os, Scope};
+
+use crate::appliers::file::FileApplier;
+use crate::appliers::look::{parse_reg_dword, DarkMode};
+use crate::appliers::package::Packages;
+use crate::shell::{Output, Shell};
+use crate::*;
+
+fn ctx() -> DeviceContext {
+    DeviceContext {
+        device_id: "laptop".into(),
+        os: Os::Linux,
+    }
+}
+
+fn item(id: &str, category: Category, value: Value) -> Item {
+    Item {
+        id: id.into(),
+        category,
+        scope: Scope::Everywhere,
+        version: "1764615600000-0000-a".parse().unwrap(),
+        deleted: false,
+        excluded_on: vec![],
+        children: None,
+        value: value.as_object().unwrap().clone(),
+    }
+}
+
+fn file_item(id: &str, path: &str, content: &str) -> Item {
+    item(
+        id,
+        Category::File,
+        json!({ "path": path, "content": content }),
+    )
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    home: PathBuf,
+    data: PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&home).unwrap();
+    Fixture {
+        home,
+        data,
+        _dir: dir,
+    }
+}
+
+/// Fails `apply` for one item id, to exercise rollback.
+struct Failing(&'static str);
+
+impl Applier for Failing {
+    fn name(&self) -> &'static str {
+        "failing"
+    }
+    fn handles(&self, item: &Item) -> bool {
+        item.id == self.0
+    }
+    fn describe(&self, _: &Action, _: &Item) -> String {
+        "always fails".into()
+    }
+    fn capture(&self, _: &Item) -> Result<Value> {
+        Ok(Value::Null)
+    }
+    fn apply(&self, _: &Item) -> Result<()> {
+        Err(failed("disk on fire"))
+    }
+    fn remove(&self, _: &Item) -> Result<()> {
+        Ok(())
+    }
+    fn restore(&self, _: &Item, _: &Value) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn engine(f: &Fixture, extra: Vec<Box<dyn Applier>>) -> Engine {
+    let mut appliers: Vec<Box<dyn Applier>> = extra;
+    appliers.push(Box::new(FileApplier::new(Some(f.home.clone()))));
+    Engine::new(appliers, Timeline::open(&f.data).unwrap())
+}
+
+#[test]
+fn dry_run_changes_nothing() {
+    let f = fixture();
+    let e = engine(&f, vec![]);
+    let desired = vec![
+        file_item("dev:gitconfig", "~/.gitconfig", "[user]\n"),
+        item("setting:mouse", Category::Setting, json!({ "speed": 3 })),
+    ];
+    let plan = e.plan(&desired, &ctx()).unwrap();
+    assert_eq!(plan.len(), 2);
+    assert_eq!(plan[0].description, "write ~/.gitconfig (7 bytes)");
+    assert_eq!(plan[0].skip, None);
+    assert!(plan[1].skip.is_some());
+    assert!(!f.home.join(".gitconfig").exists());
+    assert!(e.timeline().list().unwrap().is_empty());
+}
+
+#[test]
+fn apply_then_undo_restores_files() {
+    let f = fixture();
+    let e = engine(&f, vec![]);
+    std::fs::write(f.home.join(".zshrc"), "old").unwrap();
+    let desired = vec![
+        file_item("dev:zshrc", "~/.zshrc", "new"),
+        file_item("dev:vimrc", ".config/nvim/init.vim", "set nu"),
+    ];
+    let entry = e.apply(&desired, &ctx(), "cli").unwrap();
+    assert_eq!(entry.kind, EntryKind::Applied);
+    assert_eq!(
+        std::fs::read_to_string(f.home.join(".zshrc")).unwrap(),
+        "new"
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.home.join(".config/nvim/init.vim")).unwrap(),
+        "set nu"
+    );
+    assert_eq!(e.timeline().applied().unwrap().len(), 2);
+
+    // Applying the same thing again is a no-op plan.
+    assert!(e.plan(&desired, &ctx()).unwrap().is_empty());
+
+    let undo = e.undo(&entry.id).unwrap();
+    assert_eq!(undo.kind, EntryKind::Undo);
+    assert_eq!(undo.undoes.as_deref(), Some(entry.id.as_str()));
+    assert_eq!(
+        std::fs::read_to_string(f.home.join(".zshrc")).unwrap(),
+        "old"
+    );
+    assert!(!f.home.join(".config/nvim/init.vim").exists());
+    assert!(e.timeline().applied().unwrap().is_empty());
+    assert!(matches!(e.undo(&entry.id), Err(ApplyError::NotUndoable(_))));
+    let list = e.timeline().list().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[1].undone_by.as_deref(), Some(undo.id.as_str()));
+}
+
+#[test]
+fn failure_rolls_back_earlier_steps() {
+    let f = fixture();
+    let e = engine(&f, vec![Box::new(Failing("setting:boom"))]);
+    std::fs::write(f.home.join(".bashrc"), "mine").unwrap();
+    // Steps run in id order: dev:bashrc before setting:boom.
+    let desired = vec![
+        file_item("dev:bashrc", "~/.bashrc", "theirs"),
+        item("setting:boom", Category::Setting, json!({})),
+        file_item("setting:zzz", "zzz.txt", "never"),
+    ];
+    let entry = e.apply(&desired, &ctx(), "cli").unwrap();
+    assert!(matches!(entry.kind, EntryKind::RolledBack { ref error } if error == "disk on fire"));
+    assert_eq!(entry.steps[0].outcome, Outcome::Restored);
+    assert!(matches!(entry.steps[1].outcome, Outcome::Failed { .. }));
+    assert_eq!(entry.steps[2].outcome, Outcome::NotRun);
+    assert_eq!(
+        std::fs::read_to_string(f.home.join(".bashrc")).unwrap(),
+        "mine"
+    );
+    assert!(e.timeline().applied().unwrap().is_empty());
+    assert!(matches!(e.undo(&entry.id), Err(ApplyError::NotUndoable(_))));
+}
+
+#[test]
+fn removal_only_touches_what_slipstra_applied() {
+    let f = fixture();
+    let e = engine(&f, vec![]);
+    let first = e
+        .apply(&[file_item("dev:a", "a.txt", "1")], &ctx(), "cli")
+        .unwrap();
+    assert_eq!(first.steps.len(), 1);
+    let second = e.apply(&[], &ctx(), "cli").unwrap();
+    assert_eq!(second.steps[0].action, Action::Remove);
+    assert!(!f.home.join("a.txt").exists());
+    // Only the newest change can be undone, so snapshots never apply out of order.
+    assert!(matches!(e.undo(&first.id), Err(ApplyError::NotUndoable(_))));
+    e.undo(&second.id).unwrap();
+    assert_eq!(std::fs::read_to_string(f.home.join("a.txt")).unwrap(), "1");
+    e.undo(&first.id).unwrap();
+    assert!(!f.home.join("a.txt").exists());
+}
+
+#[test]
+fn skipped_steps_stay_pending() {
+    let f = fixture();
+    let e = engine(&f, vec![]);
+    let desired = vec![item("setting:x", Category::Setting, json!({}))];
+    let entry = e.apply(&desired, &ctx(), "cli").unwrap();
+    assert_eq!(entry.kind, EntryKind::Applied);
+    assert!(matches!(entry.steps[0].outcome, Outcome::Skipped { .. }));
+    assert_eq!(e.plan(&desired, &ctx()).unwrap().len(), 1);
+}
+
+#[test]
+fn file_paths_cannot_leave_home() {
+    let a = FileApplier::new(Some(PathBuf::from("/home/u")));
+    assert_eq!(
+        a.resolve("~/.gitconfig").unwrap(),
+        PathBuf::from("/home/u/.gitconfig")
+    );
+    for bad in ["../etc/passwd", "~/../x", "/etc/passwd", "", "a/../../b"] {
+        assert!(a.resolve(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn bad_paths_are_skipped_not_applied() {
+    let f = fixture();
+    let e = engine(&f, vec![]);
+    let entry = e
+        .apply(&[file_item("file:x", "../escape", "x")], &ctx(), "cli")
+        .unwrap();
+    assert!(matches!(entry.steps[0].outcome, Outcome::Skipped { .. }));
+    assert!(!f.home.parent().unwrap().join("escape").exists());
+}
+
+#[test]
+fn timeline_ids_are_safe() {
+    let f = fixture();
+    let t = Timeline::open(&f.data).unwrap();
+    assert!(matches!(t.get("../applied"), Err(ApplyError::NotFound(_))));
+}
+
+/// Records commands and answers from a script.
+#[derive(Default)]
+struct FakeShell {
+    calls: Mutex<Vec<String>>,
+    answers: Mutex<BTreeMap<String, Output>>,
+    missing: Mutex<Vec<String>>,
+}
+
+impl FakeShell {
+    fn answer(&self, cmd: &str, success: bool, stdout: &str) {
+        self.answers.lock().unwrap().insert(
+            cmd.into(),
+            Output {
+                success,
+                stdout: stdout.into(),
+                stderr: String::new(),
+            },
+        );
+    }
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Shell for FakeShell {
+    fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
+        let cmd = format!("{program} {}", args.join(" "));
+        self.calls.lock().unwrap().push(cmd.clone());
+        Ok(self
+            .answers
+            .lock()
+            .unwrap()
+            .get(&cmd)
+            .cloned()
+            .unwrap_or(Output {
+                success: true,
+                stdout: String::new(),
+                stderr: String::new(),
+            }))
+    }
+}
+
+fn dark(on: bool) -> Item {
+    item("look:dark-mode", Category::Look, json!({ "dark": on }))
+}
+
+#[test]
+fn dark_mode_on_linux_round_trips() {
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        "gsettings get org.gnome.desktop.interface color-scheme",
+        true,
+        "'default'",
+    );
+    let a = DarkMode::new(Os::Linux, shell.clone());
+    let before = a.capture(&dark(true)).unwrap();
+    a.apply(&dark(true)).unwrap();
+    a.restore(&dark(true), &before).unwrap();
+    let calls = shell.calls();
+    assert_eq!(
+        calls[1],
+        "gsettings set org.gnome.desktop.interface color-scheme prefer-dark"
+    );
+    assert_eq!(
+        calls[2],
+        "gsettings set org.gnome.desktop.interface color-scheme default"
+    );
+}
+
+#[test]
+fn dark_mode_on_windows_and_mac() {
+    let shell = Arc::new(FakeShell::default());
+    let a = DarkMode::new(Os::Windows, shell.clone());
+    a.apply(&dark(true)).unwrap();
+    assert!(shell.calls()[0].ends_with("/v AppsUseLightTheme /t REG_DWORD /d 0 /f"));
+    assert_eq!(
+        parse_reg_dword("\r\nHKEY...\r\n    AppsUseLightTheme    REG_DWORD    0x1\r\n"),
+        Some(1)
+    );
+
+    let shell = Arc::new(FakeShell::default());
+    shell.answer("defaults read -g AppleInterfaceStyle", false, "");
+    let a = DarkMode::new(Os::Macos, shell.clone());
+    assert_eq!(a.capture(&dark(true)).unwrap(), json!({ "dark": false }));
+    a.apply(&dark(true)).unwrap();
+    assert!(shell.calls()[1].ends_with("set dark mode to true"));
+}
+
+fn catalog() -> BTreeMap<String, slipstra_catalog::CatalogApp> {
+    slipstra_catalog::builtin()
+}
+
+#[test]
+fn packages_pick_the_manager_for_each_os() {
+    let shell: Arc<dyn Shell> = Arc::new(FakeShell::default());
+    let vscode = item("app:vscode", Category::App, json!({}));
+    let want = [
+        (Os::Windows, "install Visual Studio Code with winget"),
+        (Os::Macos, "install Visual Studio Code with Homebrew"),
+        (Os::Linux, "install Visual Studio Code with Flatpak"),
+    ];
+    for (os, text) in want {
+        let p = Packages::new(os, shell.clone(), catalog());
+        assert_eq!(p.describe(&Action::Add, &vscode), text);
+    }
+    let fake = Arc::new(FakeShell::default());
+    fake.missing.lock().unwrap().push("flatpak".into());
+    let p = Packages::new(Os::Linux, fake, catalog());
+    assert_eq!(
+        p.check(&Action::Add, &vscode),
+        Err("Flatpak isn't installed on this computer".into())
+    );
+    let p = Packages::new(Os::Linux, shell, catalog());
+    let unknown = item("app:not-a-real-app", Category::App, json!({}));
+    assert!(p.check(&Action::Add, &unknown).is_err());
+    assert_eq!(
+        p.describe(&Action::Remove, &vscode),
+        "stop syncing Visual Studio Code (stays installed)"
+    );
+}
+
+#[test]
+fn undo_uninstalls_only_what_slipstra_installed() {
+    let shell = Arc::new(FakeShell::default());
+    shell.answer("flatpak info com.visualstudio.code", false, "");
+    let p = Packages::new(Os::Linux, shell.clone(), catalog());
+    let vscode = item("app:vscode", Category::App, json!({}));
+    let before = p.capture(&vscode).unwrap();
+    assert_eq!(before, json!({ "installed": false }));
+    p.apply(&vscode).unwrap();
+    assert!(shell.calls().contains(
+        &"flatpak install --user -y --noninteractive flathub com.visualstudio.code".into()
+    ));
+
+    shell.answer("flatpak info com.visualstudio.code", true, "");
+    p.restore(&vscode, &before).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"flatpak uninstall --user -y --noninteractive com.visualstudio.code".into()));
+
+    // It was already installed: applying and undoing leave it alone.
+    let shell = Arc::new(FakeShell::default());
+    let p = Packages::new(Os::Linux, shell.clone(), catalog());
+    let before = p.capture(&vscode).unwrap();
+    p.apply(&vscode).unwrap();
+    p.restore(&vscode, &before).unwrap();
+    assert!(shell.calls().iter().all(|c| c.starts_with("flatpak info")));
+}
+
+#[test]
+fn device_id_is_stable() {
+    let f = fixture();
+    let a = crate::paths::device_id(&f.data).unwrap();
+    assert_eq!(a, crate::paths::device_id(&f.data).unwrap());
+}

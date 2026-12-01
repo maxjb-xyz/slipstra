@@ -9,6 +9,9 @@ rust-version.workspace = true
 [dependencies]
 slipstra-ipc.workspace = true
 slipstra-scan.workspace = true
+slipstra-apply.workspace = true
+slipstra-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true

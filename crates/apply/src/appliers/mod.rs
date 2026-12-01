@@ -1,0 +1,32 @@
+//! The appliers that ship with the agent.
+
+pub mod file;
+pub mod look;
+pub mod package;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use slipstra_catalog::CatalogApp;
+use slipstra_core::Os;
+
+use crate::shell::Shell;
+use crate::Applier;
+
+/// Every built-in applier for `os`.
+pub fn builtin(
+    os: Os,
+    shell: Arc<dyn Shell>,
+    catalog: BTreeMap<String, CatalogApp>,
+) -> Vec<Box<dyn Applier>> {
+    vec![
+        Box::new(file::FileApplier::new(crate::paths::home())),
+        Box::new(look::DarkMode::new(os, shell.clone())),
+        Box::new(package::Packages::new(os, shell, catalog)),
+    ]
+}
+
+/// A string field of an item's value.
+pub(crate) fn str_field<'a>(item: &'a slipstra_core::Item, key: &str) -> Option<&'a str> {
+    item.value.get(key).and_then(|v| v.as_str())
+}

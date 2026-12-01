@@ -192,3 +192,11 @@ input[type="checkbox"] {
   margin-top: 14px;
   font-size: 12px;
 }
+
+.timeline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}

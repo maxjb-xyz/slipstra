@@ -152,6 +152,12 @@ checksum = "9d297deb1925b89f2ccc13d7635fa0714f12c87adce1c75356b39ca9b7178567"
 
 [[package]]
 name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
+name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
@@ -2980,12 +2986,29 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "clap",
+ "serde",
  "serde_json",
+ "slipstra-apply",
+ "slipstra-core",
  "slipstra-ipc",
  "slipstra-scan",
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "slipstra-apply"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "slipstra-catalog",
+ "slipstra-core",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -3004,6 +3027,7 @@ dependencies = [
  "anyhow",
  "clap",
  "serde_json",
+ "slipstra-core",
  "slipstra-ipc",
  "slipstra-scan",
  "tokio",
@@ -3038,6 +3062,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "slipstra-core",
  "thiserror 2.0.21",
  "tokio",
 ]

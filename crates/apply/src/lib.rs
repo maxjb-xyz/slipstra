@@ -1,0 +1,343 @@
+//! The local apply engine.
+//!
+//! Every change Slipstra makes to a computer goes through [`Engine`]:
+//!
+//! 1. **Plan**: compare the desired items with what Slipstra last applied here, and describe
+//!    each step as a dry run.
+//! 2. **Snapshot**: before a step runs, its [`Applier`] captures the current state.
+//! 3. **Apply**: steps run in order. If one fails, the steps already done are restored in
+//!    reverse order and nothing is left half-applied.
+//! 4. **Timeline**: each run is saved with its snapshots, so it can be undone later.
+//!
+//! The engine only removes things Slipstra itself applied: the "current" side of a plan is
+//! the applied state the engine keeps, never a full scan of the machine.
+
+pub mod appliers;
+pub mod paths;
+pub mod shell;
+pub mod timeline;
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use slipstra_core::layers::{effective, DeviceContext};
+use slipstra_core::plan::{diff, Action};
+use slipstra_core::Item;
+
+pub use timeline::{Entry, EntryKind, Outcome, StepRecord, Timeline};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ApplyError {
+    #[error("{0}")]
+    Failed(String),
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("no Timeline entry {0}")]
+    NotFound(String),
+    #[error("{0}")]
+    NotUndoable(String),
+}
+
+pub type Result<T> = std::result::Result<T, ApplyError>;
+
+pub fn failed(msg: impl Into<String>) -> ApplyError {
+    ApplyError::Failed(msg.into())
+}
+
+/// Knows how to read, change and restore one kind of item on this computer.
+pub trait Applier: Send + Sync {
+    /// Short name, shown in the Timeline.
+    fn name(&self) -> &'static str;
+    /// Whether this applier owns `item`.
+    fn handles(&self, item: &Item) -> bool;
+    /// One line for the dry run, e.g. `install Visual Studio Code (winget)`.
+    fn describe(&self, action: &Action, item: &Item) -> String;
+    /// Return why the step can't run here, if it can't (wrong OS, needs admin, ...).
+    fn check(&self, _action: &Action, _item: &Item) -> std::result::Result<(), String> {
+        Ok(())
+    }
+    /// Capture the state this step would change. Opaque to the engine; passed to `restore`.
+    fn capture(&self, item: &Item) -> Result<Value>;
+    /// Make `item` present with its value (add or update).
+    fn apply(&self, item: &Item) -> Result<()>;
+    /// Take away what `apply` added.
+    fn remove(&self, item: &Item) -> Result<()>;
+    /// Put back the state `capture` saw.
+    fn restore(&self, item: &Item, before: &Value) -> Result<()>;
+}
+
+/// One line of a dry run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedStep {
+    pub item_id: String,
+    pub action: Action,
+    pub description: String,
+    /// Set when the step will be skipped, with the reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip: Option<String>,
+}
+
+pub struct Engine {
+    appliers: Vec<Box<dyn Applier>>,
+    timeline: Timeline,
+}
+
+impl Engine {
+    pub fn new(appliers: Vec<Box<dyn Applier>>, timeline: Timeline) -> Self {
+        Self { appliers, timeline }
+    }
+
+    pub fn timeline(&self) -> &Timeline {
+        &self.timeline
+    }
+
+    fn applier_for(&self, item: &Item) -> Option<&dyn Applier> {
+        self.appliers
+            .iter()
+            .find(|a| a.handles(item))
+            .map(|a| a.as_ref())
+    }
+
+    /// The steps that would turn what Slipstra applied here into `desired`, with each step's
+    /// item (desired for add/update, last applied for remove).
+    fn steps(&self, desired: &[Item], ctx: &DeviceContext) -> Result<Vec<(Action, Item)>> {
+        let want: Vec<&Item> = effective(desired, ctx);
+        let applied = self.timeline.applied()?;
+        let have: Vec<&Item> = applied.iter().collect();
+        let by_id =
+            |list: &[&Item], id: &str| list.iter().find(|i| i.id == id).map(|i| (*i).clone());
+        Ok(diff(&want, &have)
+            .steps
+            .into_iter()
+            .filter_map(|s| {
+                let item = match s.action {
+                    Action::Remove => by_id(&have, &s.item_id),
+                    _ => by_id(&want, &s.item_id),
+                }?;
+                Some((s.action, item))
+            })
+            .collect())
+    }
+
+    fn plan_step(&self, action: &Action, item: &Item) -> PlannedStep {
+        let (description, skip) = match self.applier_for(item) {
+            Some(a) => (a.describe(action, item), a.check(action, item).err()),
+            None => (
+                format!("{} {}", verb(action), item.id),
+                Some("Slipstra can't apply this kind of item yet".into()),
+            ),
+        };
+        PlannedStep {
+            item_id: item.id.clone(),
+            action: action.clone(),
+            description,
+            skip,
+        }
+    }
+
+    /// Dry run: what `apply` would do, without changing anything.
+    pub fn plan(&self, desired: &[Item], ctx: &DeviceContext) -> Result<Vec<PlannedStep>> {
+        Ok(self
+            .steps(desired, ctx)?
+            .iter()
+            .map(|(action, item)| self.plan_step(action, item))
+            .collect())
+    }
+
+    /// Apply `desired` to this computer. All-or-nothing: on the first failure every step
+    /// already done is restored and the entry is saved as rolled back.
+    pub fn apply(&self, desired: &[Item], ctx: &DeviceContext, source: &str) -> Result<Entry> {
+        let steps = self.steps(desired, ctx)?;
+        let mut applied: BTreeMap<String, Item> = self
+            .timeline
+            .applied()?
+            .into_iter()
+            .map(|i| (i.id.clone(), i))
+            .collect();
+        let applied_before: Vec<Item> = applied.values().cloned().collect();
+        let mut records: Vec<StepRecord> = Vec::new();
+        let mut error = None;
+
+        for (action, item) in steps {
+            if error.is_some() {
+                records.push(StepRecord {
+                    description: self.plan_step(&action, &item).description,
+                    item,
+                    action,
+                    applier: None,
+                    before: Value::Null,
+                    outcome: Outcome::NotRun,
+                });
+                continue;
+            }
+            let planned = self.plan_step(&action, &item);
+            let mut record = StepRecord {
+                item: item.clone(),
+                action: action.clone(),
+                description: planned.description,
+                applier: None,
+                before: Value::Null,
+                outcome: Outcome::Done,
+            };
+            let applier = match self.applier_for(&item) {
+                Some(a) if planned.skip.is_none() => a,
+                // Skipped steps change nothing. The item stays out of the applied state, so a
+                // later run picks it up once it's supported here.
+                _ => {
+                    record.outcome = Outcome::Skipped {
+                        reason: planned
+                            .skip
+                            .unwrap_or_else(|| "Slipstra can't apply this kind of item yet".into()),
+                    };
+                    records.push(record);
+                    continue;
+                }
+            };
+            record.applier = Some(applier.name().to_string());
+            let result = applier.capture(&item).and_then(|before| {
+                record.before = before;
+                match action {
+                    Action::Add | Action::Update => applier.apply(&item),
+                    Action::Remove => applier.remove(&item),
+                }
+            });
+            match result {
+                Ok(()) => {
+                    match action {
+                        Action::Remove => applied.remove(&item.id),
+                        _ => applied.insert(item.id.clone(), item.clone()),
+                    };
+                    records.push(record);
+                }
+                Err(e) => {
+                    record.outcome = Outcome::Failed {
+                        error: e.to_string(),
+                    };
+                    records.push(record);
+                    error = Some(e.to_string());
+                }
+            }
+        }
+
+        let kind = match &error {
+            None => EntryKind::Applied,
+            Some(e) => {
+                self.restore_all(&mut records);
+                applied = applied_before
+                    .iter()
+                    .map(|i| (i.id.clone(), i.clone()))
+                    .collect();
+                EntryKind::RolledBack { error: e.clone() }
+            }
+        };
+        let entry = Entry::new(
+            self.timeline.next_at()?,
+            kind,
+            source,
+            records,
+            applied_before,
+            None,
+        );
+        self.timeline
+            .record(&entry, applied.into_values().collect())?;
+        Ok(entry)
+    }
+
+    /// Restore every `Done` step in reverse order, marking each as restored.
+    fn restore_all(&self, records: &mut [StepRecord]) -> Vec<String> {
+        let mut problems = Vec::new();
+        for r in records.iter_mut().rev() {
+            if r.outcome != Outcome::Done {
+                continue;
+            }
+            let Some(applier) = self.applier_for(&r.item) else {
+                continue;
+            };
+            match applier.restore(&r.item, &r.before) {
+                Ok(()) => r.outcome = Outcome::Restored,
+                Err(e) => {
+                    problems.push(format!("{}: {e}", r.item.id));
+                    r.outcome = Outcome::RestoreFailed {
+                        error: e.to_string(),
+                    };
+                }
+            }
+        }
+        problems
+    }
+
+    /// Undo an applied Timeline entry: restore its snapshots in reverse order and put the
+    /// applied state back to what it was before that entry. Only the newest applied entry
+    /// that hasn't been undone can be undone, so snapshots are never restored out of order.
+    pub fn undo(&self, entry_id: &str) -> Result<Entry> {
+        let target = self.timeline.get(entry_id)?;
+        if target.kind != EntryKind::Applied {
+            return Err(ApplyError::NotUndoable(
+                "only applied changes can be undone".into(),
+            ));
+        }
+        if target.undone_by.is_some() {
+            return Err(ApplyError::NotUndoable("already undone".into()));
+        }
+        if let Some(newer) = self.timeline.latest_undoable()? {
+            if newer.id != target.id {
+                return Err(ApplyError::NotUndoable(format!(
+                    "undo the newer change from {} first",
+                    newer.source
+                )));
+            }
+        }
+        let mut records = target.steps.clone();
+        let problems = self.restore_all(&mut records);
+        let kind = if problems.is_empty() {
+            EntryKind::Undo
+        } else {
+            EntryKind::UndoIncomplete {
+                error: problems.join("; "),
+            }
+        };
+        let current = self.timeline.applied()?;
+        let entry = Entry::new(
+            self.timeline.next_at()?,
+            kind,
+            "undo",
+            records,
+            current,
+            Some(target.id.clone()),
+        );
+        self.timeline
+            .record_undo(&entry, &target, target.applied_before.clone())?;
+        Ok(entry)
+    }
+}
+
+pub fn verb(action: &Action) -> &'static str {
+    match action {
+        Action::Add => "add",
+        Action::Update => "update",
+        Action::Remove => "remove",
+    }
+}
+
+/// The engine for this computer: built-in appliers running real commands, the built-in
+/// catalog, and the Timeline in `data_dir`.
+pub fn open_local(data_dir: &std::path::Path) -> Result<(Engine, DeviceContext)> {
+    let os = slipstra_core::Os::current();
+    let ctx = DeviceContext {
+        device_id: paths::device_id(data_dir)?,
+        os,
+    };
+    let appliers = appliers::builtin(
+        os,
+        std::sync::Arc::new(shell::System),
+        slipstra_catalog::builtin(),
+    );
+    Ok((Engine::new(appliers, Timeline::open(data_dir)?), ctx))
+}
+
+#[cfg(test)]
+mod tests;

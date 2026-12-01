@@ -20,6 +20,30 @@ async fn scan() -> Result<serde_json::Value, String> {
     serde_json::to_value(report).map_err(|e| e.to_string())
 }
 
+/// Changes the agent has made, newest first. Needs the agent: the Timeline lives with it.
+#[tauri::command]
+async fn timeline() -> Result<serde_json::Value, String> {
+    match slipstra_ipc::call(&Request::Timeline { limit: Some(100) }).await {
+        Ok(Response::Timeline { entries }) => Ok(entries),
+        Ok(Response::Error { message }) => Err(message),
+        Ok(_) => Err("unexpected response from the agent".into()),
+        Err(_) => Err("The agent isn't running, so the Timeline isn't available.".into()),
+    }
+}
+
+#[tauri::command]
+async fn undo(entry_id: String) -> Result<serde_json::Value, String> {
+    let req = Request::Undo {
+        entry_id: Some(entry_id),
+    };
+    match slipstra_ipc::call(&req).await {
+        Ok(Response::Entry { entry }) => Ok(entry),
+        Ok(Response::Error { message }) => Err(message),
+        Ok(_) => Err("unexpected response from the agent".into()),
+        Err(e) => Err(format!("The agent isn't reachable: {e}")),
+    }
+}
+
 #[tauri::command]
 async fn agent_status() -> String {
     status_text().await
@@ -48,7 +72,7 @@ fn show_main(app: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![scan, agent_status])
+        .invoke_handler(tauri::generate_handler![scan, agent_status, timeline, undo])
         .setup(|app| {
             let status = MenuItem::with_id(app, "status", "Checking agent…", false, None::<&str>)?;
             let open = MenuItem::with_id(app, "open", "Open Slipstra", true, None::<&str>)?;

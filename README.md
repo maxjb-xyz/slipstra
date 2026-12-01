@@ -14,6 +14,7 @@ Slipstra keeps your apps, settings, extensions, look, files and developer enviro
 | `crates/agent`    | `slipstra-agent`, the always-on background service                 |
 | `crates/cli`      | `slipstra` command-line tool                                       |
 | `crates/catalog`  | Loads and validates the cross-OS app catalog                       |
+| `crates/apply`    | Apply engine: dry run, snapshots, rollback, Timeline, undo         |
 | `apps/desktop`    | Desktop app (Tauri 2, React)                                       |
 | `apps/api`        | Cloudflare Worker API and the per-account `SyncHub` Durable Object |
 | `packages/schema` | Profile JSON Schema (source of truth) and TypeScript types         |
@@ -35,6 +36,10 @@ cargo run -p slipstra-cli -- scan        # scan this computer
 cargo run -p slipstra-agent              # run the agent; then `cargo run -p slipstra-cli -- status`
 cargo run -p slipstra-agent -- install   # start at login (launchd, systemd --user, Task Scheduler)
 cargo run -p slipstra-agent -- uninstall
+cargo run -p slipstra-cli -- plan profile.json    # dry run (agent must be running)
+cargo run -p slipstra-cli -- apply profile.json   # apply; every change is snapshotted
+cargo run -p slipstra-cli -- timeline
+cargo run -p slipstra-cli -- undo
 pnpm --filter @slipstra/desktop tauri dev
 pnpm --filter @slipstra/api dev          # local Worker + Durable Object
 ```
