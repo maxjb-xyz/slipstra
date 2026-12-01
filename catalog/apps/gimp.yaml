@@ -1,0 +1,6 @@
+id: gimp
+name: GIMP
+packages:
+  winget: GIMP.GIMP
+  brew_cask: gimp
+  flatpak: org.gimp.GIMP

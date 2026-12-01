@@ -1,0 +1,6 @@
+id: google-chrome
+name: Google Chrome
+packages:
+  winget: Google.Chrome
+  brew_cask: google-chrome
+  flatpak: com.google.Chrome

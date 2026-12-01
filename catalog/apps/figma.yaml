@@ -1,0 +1,5 @@
+id: figma
+name: Figma
+packages:
+  winget: Figma.Figma
+  brew_cask: figma

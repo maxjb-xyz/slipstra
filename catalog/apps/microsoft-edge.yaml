@@ -1,0 +1,6 @@
+id: microsoft-edge
+name: Microsoft Edge
+packages:
+  winget: Microsoft.Edge
+  brew_cask: microsoft-edge
+  flatpak: com.microsoft.Edge

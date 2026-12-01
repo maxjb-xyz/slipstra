@@ -1,0 +1,5 @@
+id: docker-desktop
+name: Docker Desktop
+packages:
+  winget: Docker.DockerDesktop
+  brew_cask: docker-desktop

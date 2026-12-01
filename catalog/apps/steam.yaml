@@ -1,0 +1,6 @@
+id: steam
+name: Steam
+packages:
+  winget: Valve.Steam
+  brew_cask: steam
+  flatpak: com.valvesoftware.Steam

@@ -1,7 +1,12 @@
-//! Scanners. Phase 0 ships the installed-apps scanner for each OS; the other categories
-//! (extensions, browser profiles, Steam library, look, fonts, developer setup) land in Phase 1.
+//! Scanners that read a machine's setup. Everything here is read-only.
 
 pub mod apps;
+pub mod browsers;
+pub mod dev;
+pub mod fonts;
+pub mod look;
+pub mod steam;
+mod vdf;
 
 use slipstra_core::Os;
 
@@ -15,12 +20,18 @@ pub struct FoundApp {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScanReport {
     pub os: Os,
     pub apps: Vec<FoundApp>,
+    pub browsers: Vec<browsers::BrowserProfile>,
+    pub steam: Option<steam::SteamLibrary>,
+    pub fonts: Vec<fonts::Font>,
+    pub look: look::Look,
+    pub dev: dev::DevSetup,
 }
 
-/// Run every available scanner for the current OS.
+/// Run every scanner for the current OS.
 pub fn scan() -> ScanReport {
     let mut apps = apps::installed();
     apps.sort();
@@ -28,5 +39,10 @@ pub fn scan() -> ScanReport {
     ScanReport {
         os: Os::current(),
         apps,
+        browsers: browsers::scan(),
+        steam: steam::scan(),
+        fonts: fonts::scan(),
+        look: look::scan(),
+        dev: dev::scan(),
     }
 }

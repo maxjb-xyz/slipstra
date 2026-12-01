@@ -1,0 +1,6 @@
+id: zoom
+name: Zoom
+packages:
+  winget: Zoom.Zoom
+  brew_cask: zoom
+  flatpak: us.zoom.Zoom

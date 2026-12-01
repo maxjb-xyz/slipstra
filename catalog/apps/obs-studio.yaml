@@ -1,0 +1,6 @@
+id: obs-studio
+name: OBS Studio
+packages:
+  winget: OBSProject.OBSStudio
+  brew_cask: obs
+  flatpak: com.obsproject.Studio
