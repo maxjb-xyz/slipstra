@@ -1,0 +1,16 @@
+[package]
+name = "slipstra-ipc"
+description = "Local API between the agent and its clients (desktop app, CLI): JSON lines over a Unix socket or Windows named pipe."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

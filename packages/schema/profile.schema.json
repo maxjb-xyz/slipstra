@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://slipstra.dev/schema/profile/v0.json",
+  "title": "Profile",
+  "description": "A person's setup: a set of small keyed items that sync independently. Source of truth for the Rust and TypeScript types.",
+  "type": "object",
+  "required": ["schemaVersion", "profileId", "items"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 0 },
+    "profileId": { "type": "string", "format": "uuid" },
+    "items": { "type": "array", "items": { "$ref": "#/$defs/Item" } }
+  },
+  "$defs": {
+    "Os": { "enum": ["windows", "macos", "linux"] },
+    "Category": {
+      "enum": [
+        "app",
+        "extension",
+        "look",
+        "setting",
+        "shortcut",
+        "app_config",
+        "dev",
+        "snippet",
+        "file",
+        "font",
+        "wifi",
+        "game_save"
+      ]
+    },
+    "Scope": {
+      "description": "Override layer. A value on a narrower layer wins on the machines it covers.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["layer"],
+          "additionalProperties": false,
+          "properties": { "layer": { "const": "everywhere" } }
+        },
+        {
+          "type": "object",
+          "required": ["layer", "os"],
+          "additionalProperties": false,
+          "properties": { "layer": { "const": "os" }, "os": { "$ref": "#/$defs/Os" } }
+        },
+        {
+          "type": "object",
+          "required": ["layer", "deviceId"],
+          "additionalProperties": false,
+          "properties": {
+            "layer": { "const": "device" },
+            "deviceId": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "Hlc": {
+      "description": "Hybrid logical clock: 13-digit unix millis, 4-digit counter, node id. Sorts lexicographically.",
+      "type": "string",
+      "pattern": "^[0-9]{13}-[0-9]{4}-[A-Za-z0-9_-]+$"
+    },
+    "SubItem": {
+      "description": "An entry inside an app's own collection, e.g. a Steam game or a Chrome profile.",
+      "type": "object",
+      "required": ["id", "label", "selected"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string" },
+        "selected": { "type": "boolean" },
+        "sizeBytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Item": {
+      "type": "object",
+      "required": ["id", "category", "scope", "version", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Stable key, '<category>:<name>', e.g. 'app:vscode' or 'setting:natural-scrolling'.",
+          "type": "string",
+          "pattern": "^[a-z_]+:.+$"
+        },
+        "category": { "$ref": "#/$defs/Category" },
+        "scope": { "$ref": "#/$defs/Scope" },
+        "version": { "$ref": "#/$defs/Hlc" },
+        "deleted": { "type": "boolean" },
+        "excludedOn": {
+          "description": "Device ids where this item is switched to 'Not on this computer'.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "children": { "type": "array", "items": { "$ref": "#/$defs/SubItem" } },
+        "value": { "type": "object", "description": "Category-specific payload." }
+      }
+    }
+  }
+}

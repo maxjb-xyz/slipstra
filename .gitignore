@@ -1,0 +1,9 @@
+target/
+node_modules/
+dist/
+.turbo/
+.wrangler/
+.dev.vars
+*.log
+.DS_Store
+apps/desktop/src-tauri/gen/
