@@ -40,8 +40,13 @@ export class SyncHub extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
-    const deviceId = new URL(request.url).searchParams.get("device");
+    const url = new URL(request.url);
+    const deviceId = url.searchParams.get("device");
     if (!deviceId) return new Response("missing device", { status: 400 });
+    if (url.pathname === "/disconnect" && request.method === "POST") {
+      for (const ws of this.ctx.getWebSockets(deviceId)) ws.close(4001, "device signed out");
+      return new Response(null, { status: 204 });
+    }
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("expected websocket", { status: 426 });
     }

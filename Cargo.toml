@@ -8,6 +8,8 @@ members = [
   "crates/cli",
   "crates/catalog",
   "crates/apply",
+  "crates/vault",
+  "crates/account",
   "apps/desktop/src-tauri",
 ]
 
@@ -24,6 +26,8 @@ slipstra-scan = { path = "crates/scan" }
 slipstra-ipc = { path = "crates/ipc" }
 slipstra-catalog = { path = "crates/catalog" }
 slipstra-apply = { path = "crates/apply" }
+slipstra-vault = { path = "crates/vault" }
+slipstra-account = { path = "crates/account" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

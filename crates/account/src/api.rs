@@ -1,0 +1,168 @@
+//! HTTP calls to the Slipstra API (`apps/api/src/index.ts`).
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{AccountError, Result};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyResponse {
+    pub account_id: String,
+    pub device_id: String,
+    pub token: String,
+    pub status: String,
+    pub new_account: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDevice {
+    pub id: String,
+    pub name: String,
+    pub os: String,
+    pub public_key: String,
+    pub status: String,
+    pub created_at: u64,
+    pub approved_at: Option<u64>,
+    #[serde(default)]
+    pub wrapped_key: Option<String>,
+}
+
+pub struct Api {
+    base: String,
+    http: reqwest::Client,
+}
+
+impl Api {
+    pub fn new(base: &str) -> Self {
+        Self {
+            base: base.trim_end_matches('/').to_string(),
+            http: reqwest::Client::builder()
+                .user_agent(concat!("slipstra-agent/", env!("CARGO_PKG_VERSION")))
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .expect("HTTP client builds"),
+        }
+    }
+
+    async fn send<T: for<'de> Deserialize<'de>>(&self, req: reqwest::RequestBuilder) -> Result<T> {
+        let res = req
+            .send()
+            .await
+            .map_err(|e| AccountError::Network(e.to_string()))?;
+        let status = res.status();
+        let body: serde_json::Value = res.json().await.unwrap_or_default();
+        if status.is_success() {
+            return serde_json::from_value(body).map_err(|e| AccountError::Server(e.to_string()));
+        }
+        let message = body
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or("unexpected response")
+            .to_string();
+        Err(match status.as_u16() {
+            401 => AccountError::SignedOut(message),
+            _ => AccountError::Server(message),
+        })
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    pub async fn start(&self, email: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.http
+                    .post(self.url("/v1/auth/email/start"))
+                    .json(&json!({ "email": email })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn verify(
+        &self,
+        email: &str,
+        code: &str,
+        name: &str,
+        os: &str,
+        public_key: &str,
+    ) -> Result<VerifyResponse> {
+        let body = json!({
+            "email": email,
+            "code": code,
+            "device": { "name": name, "os": os, "publicKey": public_key },
+        });
+        self.send(
+            self.http
+                .post(self.url("/v1/auth/email/verify"))
+                .json(&body),
+        )
+        .await
+    }
+
+    pub async fn me(&self, token: &str) -> Result<RemoteDevice> {
+        self.send(self.http.get(self.url("/v1/devices/me")).bearer_auth(token))
+            .await
+    }
+
+    pub async fn set_verifier(&self, token: &str, verifier: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.http
+                    .put(self.url("/v1/account/vault-verifier"))
+                    .bearer_auth(token)
+                    .json(&json!({ "verifier": verifier })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn recover(&self, token: &str, verifier: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.http
+                    .post(self.url("/v1/devices/me/recover"))
+                    .bearer_auth(token)
+                    .json(&json!({ "verifier": verifier })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn devices(&self, token: &str) -> Result<Vec<RemoteDevice>> {
+        #[derive(Deserialize)]
+        struct List {
+            devices: Vec<RemoteDevice>,
+        }
+        let list: List = self
+            .send(self.http.get(self.url("/v1/devices")).bearer_auth(token))
+            .await?;
+        Ok(list.devices)
+    }
+
+    pub async fn approve(&self, token: &str, id: &str, wrapped_key: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.http
+                    .post(self.url(&format!("/v1/devices/{id}/approve")))
+                    .bearer_auth(token)
+                    .json(&json!({ "wrappedKey": wrapped_key })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn revoke(&self, token: &str, id: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.http
+                    .post(self.url(&format!("/v1/devices/{id}/revoke")))
+                    .bearer_auth(token),
+            )
+            .await?;
+        Ok(())
+    }
+}

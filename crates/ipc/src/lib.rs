@@ -33,6 +33,33 @@ pub enum Request {
     Undo {
         entry_id: Option<String>,
     },
+    /// Email a sign-in code.
+    SignInStart {
+        api_url: String,
+        email: String,
+    },
+    /// Enter the code; the first computer creates the account and vault.
+    SignInFinish {
+        api_url: String,
+        email: String,
+        code: String,
+        device_name: String,
+    },
+    /// This computer's account state, refreshed from the server when reachable.
+    Account,
+    /// Computers on the account.
+    Devices,
+    ApproveDevice {
+        device_id: String,
+    },
+    RevokeDevice {
+        device_id: String,
+    },
+    /// Approve this computer with the recovery code.
+    Recover {
+        code: String,
+    },
+    SignOut,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,6 +86,18 @@ pub enum Response {
     Timeline {
         entries: serde_json::Value,
     },
+    /// `slipstra_account::SignedIn`, including the recovery code for a new account.
+    SignedIn {
+        result: serde_json::Value,
+    },
+    /// `slipstra_account::AccountState`, or null when signed out.
+    Account {
+        state: serde_json::Value,
+    },
+    Devices {
+        devices: serde_json::Value,
+    },
+    Ok,
     Error {
         message: String,
     },

@@ -13,8 +13,14 @@
     {
       "binding": "DB",
       "database_name": "slipstra",
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
     }
   ],
-  "vars": { "DEV_ALLOW_UNAUTHENTICATED": "false" }
+  // RESEND_API_KEY is a secret: `wrangler secret put RESEND_API_KEY`.
+  "vars": {
+    "DEV_ALLOW_UNAUTHENTICATED": "false",
+    "DEV_LOG_EMAIL_CODES": "false",
+    "EMAIL_FROM": "Slipstra <sign-in@slipstra.app>"
+  }
 }

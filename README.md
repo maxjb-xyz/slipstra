@@ -6,21 +6,23 @@ Slipstra keeps your apps, settings, extensions, look, files and developer enviro
 
 ## Repository layout
 
-| Path              | What it is                                                         |
-| ----------------- | ------------------------------------------------------------------ |
-| `crates/core`     | Profile model, hybrid logical clocks, override layers, plans       |
-| `crates/scan`     | Per-OS scanners                                                    |
-| `crates/ipc`      | Local API between the agent and its clients                        |
-| `crates/agent`    | `slipstra-agent`, the always-on background service                 |
-| `crates/cli`      | `slipstra` command-line tool                                       |
-| `crates/catalog`  | Loads and validates the cross-OS app catalog                       |
-| `crates/apply`    | Apply engine: dry run, snapshots, rollback, Timeline, undo         |
-| `apps/desktop`    | Desktop app (Tauri 2, React)                                       |
-| `apps/api`        | Cloudflare Worker API and the per-account `SyncHub` Durable Object |
-| `packages/schema` | Profile JSON Schema (source of truth) and TypeScript types         |
-| `packages/ui`     | Design tokens and shared UI                                        |
-| `catalog`         | Cross-OS app mapping data                                          |
-| `docs/adr`        | Architecture decisions                                             |
+| Path              | What it is                                                            |
+| ----------------- | --------------------------------------------------------------------- |
+| `crates/core`     | Profile model, hybrid logical clocks, override layers, plans          |
+| `crates/scan`     | Per-OS scanners                                                       |
+| `crates/ipc`      | Local API between the agent and its clients                           |
+| `crates/agent`    | `slipstra-agent`, the always-on background service                    |
+| `crates/cli`      | `slipstra` command-line tool                                          |
+| `crates/catalog`  | Loads and validates the cross-OS app catalog                          |
+| `crates/vault`    | Personal vault: item encryption, item keys, device approval, recovery |
+| `crates/account`  | Sign-in, device approval and key storage on the device                |
+| `crates/apply`    | Apply engine: dry run, snapshots, rollback, Timeline, undo            |
+| `apps/desktop`    | Desktop app (Tauri 2, React)                                          |
+| `apps/api`        | Cloudflare Worker API and the per-account `SyncHub` Durable Object    |
+| `packages/schema` | Profile JSON Schema (source of truth) and TypeScript types            |
+| `packages/ui`     | Design tokens and shared UI                                           |
+| `catalog`         | Cross-OS app mapping data                                             |
+| `docs/adr`        | Architecture decisions                                                |
 
 ## Development
 
@@ -40,6 +42,15 @@ cargo run -p slipstra-cli -- plan profile.json    # dry run (agent must be runni
 cargo run -p slipstra-cli -- apply profile.json   # apply; every change is snapshotted
 cargo run -p slipstra-cli -- timeline
 cargo run -p slipstra-cli -- undo
+cargo run -p slipstra-cli -- signin you@example.com   # then: account, devices, approve <id>, recover, signout
 pnpm --filter @slipstra/desktop tauri dev
 pnpm --filter @slipstra/api dev          # local Worker + Durable Object
+```
+
+Local sign-in: apply the D1 migrations once, then print codes to the log instead of emailing them.
+
+```sh
+cd apps/api
+pnpm exec wrangler d1 migrations apply slipstra --local
+pnpm exec wrangler dev --var DEV_LOG_EMAIL_CODES:true   # agents use SLIPSTRA_API_URL=http://127.0.0.1:8787
 ```
