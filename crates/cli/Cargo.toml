@@ -1,0 +1,19 @@
+[package]
+name = "slipstra-cli"
+description = "The slipstra command-line tool."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "slipstra"
+path = "src/main.rs"
+
+[dependencies]
+slipstra-ipc.workspace = true
+slipstra-scan.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+clap.workspace = true
+anyhow.workspace = true

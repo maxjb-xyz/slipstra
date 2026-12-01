@@ -1,0 +1,25 @@
+/* Slipstra design tokens: flat OLED black, subtle glass panels, hairline borders,
+   tight corners (7px panels, 5px controls), deep blue accent used sparingly. */
+:root {
+  --sl-bg: #000000;
+  --sl-glass: rgba(255, 255, 255, 0.04);
+  --sl-glass-strong: rgba(255, 255, 255, 0.08);
+  --sl-hairline: rgba(255, 255, 255, 0.09);
+  --sl-text: #f5f5f5;
+  --sl-text-secondary: #9a9a9a;
+  --sl-accent: #2563eb;
+  --sl-danger: #f87171;
+  --sl-radius-panel: 7px;
+  --sl-radius-control: 5px;
+  --sl-font: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--sl-bg);
+  color: var(--sl-text);
+  font: 14px / 1.45 var(--sl-font);
+  -webkit-font-smoothing: antialiased;
+}

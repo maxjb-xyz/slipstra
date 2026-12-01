@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 0,
+  "profileId": "6f1c2b9e-4a7d-4c1e-9a55-0d3f6f1c2b9e",
+  "items": [
+    {
+      "id": "app:vscode",
+      "category": "app",
+      "scope": { "layer": "everywhere" },
+      "version": "1764615600000-0000-laptop",
+      "value": {
+        "name": "Visual Studio Code",
+        "packages": {
+          "winget": "Microsoft.VisualStudioCode",
+          "brew": "visual-studio-code",
+          "flatpak": "com.visualstudio.code"
+        }
+      }
+    },
+    {
+      "id": "app:steam",
+      "category": "app",
+      "scope": { "layer": "everywhere" },
+      "version": "1764615600000-0001-laptop",
+      "value": {
+        "name": "Steam",
+        "packages": {
+          "winget": "Valve.Steam",
+          "brew": "steam",
+          "flatpak": "com.valvesoftware.Steam"
+        }
+      },
+      "children": [
+        { "id": "steam:570", "label": "Dota 2", "selected": true, "sizeBytes": 42000000000 },
+        {
+          "id": "steam:1086940",
+          "label": "Baldur's Gate 3",
+          "selected": false,
+          "sizeBytes": 150000000000
+        }
+      ]
+    },
+    {
+      "id": "setting:natural-scrolling",
+      "category": "setting",
+      "scope": { "layer": "os", "os": "macos" },
+      "version": "1764615601000-0000-macbook",
+      "value": { "enabled": true }
+    },
+    {
+      "id": "look:wallpaper",
+      "category": "look",
+      "scope": { "layer": "device", "deviceId": "gaming-pc" },
+      "version": "1764615602000-0000-gaming-pc",
+      "value": { "blob": "r2:sha256:abc123" },
+      "excludedOn": ["work-laptop"]
+    }
+  ]
+}

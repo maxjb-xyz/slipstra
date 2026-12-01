@@ -1,0 +1,116 @@
+//! Local API between `slipstra-agent` and its clients.
+//!
+//! Each connection carries newline-delimited JSON: one [`Request`] in, one [`Response`] out.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+
+pub mod transport;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Request {
+    Ping,
+    Status,
+    Scan,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Response {
+    Pong { version: String },
+    Status { sync: SyncState, uptime_secs: u64 },
+    Scan { report: serde_json::Value },
+    Error { message: String },
+}
+
+/// What the tray/menu-bar icon shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncState {
+    InSync,
+    Syncing,
+    Paused,
+    SignedOut,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum IpcError {
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("bad message: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("connection closed")]
+    Closed,
+}
+
+/// Where the agent listens for this user.
+pub fn endpoint() -> PathBuf {
+    transport::default_endpoint()
+}
+
+/// Write one message as a JSON line.
+pub async fn write_msg<W: AsyncWrite + Unpin, T: Serialize>(
+    w: &mut W,
+    msg: &T,
+) -> Result<(), IpcError> {
+    let mut line = serde_json::to_vec(msg)?;
+    line.push(b'\n');
+    w.write_all(&line).await?;
+    w.flush().await?;
+    Ok(())
+}
+
+/// Read one JSON line.
+pub async fn read_msg<R: AsyncRead + Unpin, T: for<'de> Deserialize<'de>>(
+    r: &mut BufReader<R>,
+) -> Result<T, IpcError> {
+    let mut line = String::new();
+    if r.read_line(&mut line).await? == 0 {
+        return Err(IpcError::Closed);
+    }
+    Ok(serde_json::from_str(&line)?)
+}
+
+/// Send one request to the agent and wait for its response.
+pub async fn call(req: &Request) -> Result<Response, IpcError> {
+    let stream = transport::connect(&endpoint()).await?;
+    let (r, mut w) = tokio::io::split(stream);
+    write_msg(&mut w, req).await?;
+    read_msg(&mut BufReader::new(r)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn round_trips_over_a_duplex_stream() {
+        let (a, b) = tokio::io::duplex(1024);
+        let (ar, mut aw) = tokio::io::split(a);
+        let (br, mut bw) = tokio::io::split(b);
+        write_msg(&mut aw, &Request::Status).await.unwrap();
+        let got: Request = read_msg(&mut BufReader::new(br)).await.unwrap();
+        assert_eq!(got, Request::Status);
+        write_msg(
+            &mut bw,
+            &Response::Pong {
+                version: "0".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let resp: Response = read_msg(&mut BufReader::new(ar)).await.unwrap();
+        assert!(matches!(resp, Response::Pong { .. }));
+    }
+
+    #[test]
+    fn wire_format_is_tagged() {
+        assert_eq!(
+            serde_json::to_string(&Request::Ping).unwrap(),
+            r#"{"type":"ping"}"#
+        );
+    }
+}

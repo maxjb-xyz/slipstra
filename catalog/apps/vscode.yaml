@@ -1,0 +1,6 @@
+id: vscode
+name: Visual Studio Code
+packages:
+  winget: Microsoft.VisualStudioCode
+  brew: visual-studio-code
+  flatpak: com.visualstudio.code

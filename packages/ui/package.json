@@ -1,0 +1,10 @@
+{
+  "name": "@slipstra/ui",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./tokens.css": "./tokens.css",
+    "./tokens": "./tokens.ts"
+  }
+}
