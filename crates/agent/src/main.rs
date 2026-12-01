@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
+use slipstra_account::Account;
 use slipstra_apply::{ApplyError, Engine};
 use slipstra_core::layers::DeviceContext;
 use slipstra_ipc::{read_msg, transport::Listener, write_msg, Request, Response, SyncState};
@@ -57,10 +58,15 @@ async fn run() -> anyhow::Result<()> {
     let data_dir = slipstra_apply::paths::data_dir();
     let (engine, ctx) = slipstra_apply::open_local(&data_dir)?;
     info!(data = %data_dir.display(), device = %ctx.device_id, "engine ready");
+    let account = Account::new(
+        &data_dir,
+        slipstra_account::store::platform(data_dir.clone()),
+    );
     let state = Arc::new(State {
         started: Instant::now(),
         engine: Mutex::new(engine),
         ctx,
+        account,
     });
     let endpoint = slipstra_ipc::endpoint();
     let mut listener = Listener::bind(&endpoint)?;
@@ -116,6 +122,7 @@ struct State {
     /// One apply, undo or plan at a time.
     engine: Mutex<Engine>,
     ctx: DeviceContext,
+    account: Account,
 }
 
 async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
@@ -137,6 +144,13 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
 fn error(e: impl std::fmt::Display) -> Response {
     Response::Error {
         message: e.to_string(),
+    }
+}
+
+fn ok<E: std::fmt::Display>(r: Result<(), E>) -> Response {
+    match r {
+        Ok(()) => Response::Ok,
+        Err(e) => error(e),
     }
 }
 
@@ -167,7 +181,10 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             version: env!("CARGO_PKG_VERSION").into(),
         },
         Request::Status => Response::Status {
-            sync: SyncState::SignedOut,
+            sync: match state.account.state() {
+                Ok(Some(_)) => SyncState::Paused,
+                _ => SyncState::SignedOut,
+            },
             uptime_secs: state.started.elapsed().as_secs(),
         },
         Request::Scan => match tokio::task::spawn_blocking(slipstra_scan::scan).await {
@@ -204,6 +221,67 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             })
             .await
         }
+        Request::SignInStart { api_url, email } => {
+            match Account::start_sign_in(&api_url, &email).await {
+                Ok(()) => Response::Ok,
+                Err(e) => error(e),
+            }
+        }
+        Request::SignInFinish {
+            api_url,
+            email,
+            code,
+            device_name,
+        } => {
+            let os = serde_json::to_value(state.ctx.os)
+                .ok()
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default();
+            match state
+                .account
+                .finish_sign_in(&api_url, &email, &code, &device_name, &os)
+                .await
+            {
+                Ok(result) => {
+                    info!(status = %result.state.status, "signed in");
+                    Response::SignedIn {
+                        result: to_value(&result),
+                    }
+                }
+                Err(e) => error(e),
+            }
+        }
+        Request::Account => {
+            let refreshed = match state.account.state() {
+                Ok(Some(_)) => state.account.refresh().await.map(Some),
+                other => other,
+            };
+            match refreshed {
+                Ok(s) => Response::Account {
+                    state: to_value(&s),
+                },
+                // Offline: show what we know.
+                Err(slipstra_account::AccountError::Network(_)) => Response::Account {
+                    state: to_value(&state.account.state().ok().flatten()),
+                },
+                Err(e) => error(e),
+            }
+        }
+        Request::Devices => match state.account.devices().await {
+            Ok(d) => Response::Devices {
+                devices: to_value(&d),
+            },
+            Err(e) => error(e),
+        },
+        Request::ApproveDevice { device_id } => ok(state.account.approve(&device_id).await),
+        Request::RevokeDevice { device_id } => ok(state.account.revoke(&device_id).await),
+        Request::Recover { code } => match state.account.recover(&code).await {
+            Ok(s) => Response::Account {
+                state: to_value(&s),
+            },
+            Err(e) => error(e),
+        },
+        Request::SignOut => ok(state.account.sign_out().await),
         Request::Undo { entry_id } => {
             with_engine(state, move |e, _| {
                 let id = match entry_id {

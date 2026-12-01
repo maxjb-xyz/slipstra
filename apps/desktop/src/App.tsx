@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { Developer } from "./pages/Developer";
+import { Devices } from "./pages/Devices";
 import { MySetup } from "./pages/MySetup";
 import { Timeline } from "./pages/Timeline";
 import type { ScanReport } from "./types";
@@ -94,7 +95,8 @@ export function App() {
         )}
         {page === "Developer" && report && <Developer report={report} />}
         {page === "Timeline" && <Timeline />}
-        {!needsScan && page !== "Home" && page !== "Timeline" && (
+        {page === "Devices" && <Devices />}
+        {!needsScan && !["Home", "Timeline", "Devices"].includes(page) && (
           <section className="panel">
             <p className="muted">Coming with live sync.</p>
           </section>

@@ -45,6 +45,70 @@ enum Command {
     },
     /// Undo a change from the Timeline (the newest one by default).
     Undo { entry_id: Option<String> },
+    /// Sign in with a code sent to your email.
+    Signin {
+        email: String,
+        /// The Slipstra API. Defaults to $SLIPSTRA_API_URL, then a local `wrangler dev`.
+        #[arg(long)]
+        api: Option<String>,
+        /// What to call this computer. Defaults to its host name.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Show this computer's account and approval status.
+    Account,
+    /// List the computers on your account.
+    Devices,
+    /// Approve a computer waiting to join. Check its six digits match first.
+    Approve { device_id: String },
+    /// Sign a computer out of your account.
+    Revoke { device_id: String },
+    /// Approve this computer with your recovery code.
+    Recover,
+    /// Sign this computer out.
+    Signout,
+}
+
+fn api_url(arg: Option<String>) -> String {
+    arg.or_else(|| std::env::var("SLIPSTRA_API_URL").ok())
+        .unwrap_or_else(|| "http://127.0.0.1:8787".into())
+}
+
+fn host_name() -> String {
+    std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "My computer".into())
+}
+
+fn prompt(question: &str) -> anyhow::Result<String> {
+    print!("{question}");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(answer.trim().to_string())
+}
+
+fn print_account(state: &Value) {
+    if state.is_null() {
+        println!("Not signed in. Run `slipstra signin <email>`.");
+        return;
+    }
+    println!("Signed in as {}", s(state, "email"));
+    match s(state, "status") {
+        "approved" if state.get("hasVault") == Some(&Value::Bool(true)) => {
+            println!("This computer is approved and holds your encryption key.")
+        }
+        "approved" => println!("Approved; picking up your encryption key on the next check."),
+        "pending" => println!(
+            "Waiting for approval. On a computer you already use, run `slipstra devices` and \
+             approve the one showing {}. Or run `slipstra recover` with your recovery code.",
+            s(state, "fingerprint")
+        ),
+        other => println!("This computer was signed out ({other}). Sign in again."),
+    }
 }
 
 fn read_items(file: &Path) -> anyhow::Result<Vec<Item>> {
@@ -220,6 +284,76 @@ async fn run() -> anyhow::Result<()> {
                     }
                 }
             }
+        }
+        Command::Signin { email, api, name } => {
+            let api_url = api_url(api);
+            agent(Request::SignInStart {
+                api_url: api_url.clone(),
+                email: email.clone(),
+            })
+            .await?;
+            let code = prompt(&format!("We emailed a 6-digit code to {email}. Code: "))?;
+            let req = Request::SignInFinish {
+                api_url,
+                email,
+                code,
+                device_name: name.unwrap_or_else(host_name),
+            };
+            if let Response::SignedIn { result } = agent(req).await? {
+                if let Some(code) = result.get("recoveryCode").and_then(Value::as_str) {
+                    println!(
+                        "Your account is ready, and this computer holds its encryption key.\n"
+                    );
+                    println!(
+                        "Recovery code (write it down; it's shown only once):\n\n    {code}\n"
+                    );
+                    println!("Without it and without a signed-in computer, your synced data can't be recovered. Not even by us.");
+                } else {
+                    print_account(&result["state"]);
+                }
+            }
+        }
+        Command::Account => {
+            if let Response::Account { state } = agent(Request::Account).await? {
+                print_account(&state);
+            }
+        }
+        Command::Devices => {
+            if let Response::Devices { devices } = agent(Request::Devices).await? {
+                for d in devices.as_array().into_iter().flatten() {
+                    let me = if d.get("thisDevice") == Some(&Value::Bool(true)) {
+                        " (this computer)"
+                    } else {
+                        ""
+                    };
+                    println!(
+                        "{}  {:<20} {:<8} {:<9} {}{me}",
+                        s(d, "id"),
+                        s(d, "name"),
+                        s(d, "os"),
+                        s(d, "status"),
+                        s(d, "fingerprint")
+                    );
+                }
+            }
+        }
+        Command::Approve { device_id } => {
+            agent(Request::ApproveDevice { device_id }).await?;
+            println!("Approved. It will start syncing within a few seconds.");
+        }
+        Command::Revoke { device_id } => {
+            agent(Request::RevokeDevice { device_id }).await?;
+            println!("Signed out that computer.");
+        }
+        Command::Recover => {
+            let code = prompt("Recovery code: ")?;
+            if let Response::Account { state } = agent(Request::Recover { code }).await? {
+                print_account(&state);
+            }
+        }
+        Command::Signout => {
+            agent(Request::SignOut).await?;
+            println!("Signed out.");
         }
         Command::Undo { entry_id } => {
             if let Response::Entry { entry } = agent(Request::Undo { entry_id }).await? {

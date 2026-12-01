@@ -1,22 +1,281 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import type { z } from "zod";
+import {
+  ApproveBody,
+  bearer,
+  CODE_RESEND_MS,
+  CODE_TTL_MS,
+  checkCode,
+  type EmailEnv,
+  hashCode,
+  newCode,
+  newId,
+  newToken,
+  StartBody,
+  sendCode,
+  sha256Hex,
+  timingSafeEqual,
+  VerifierBody,
+  VerifyBody,
+} from "./auth";
 
 export { SyncHub } from "./sync-hub";
 
-export interface Env {
+export interface Env extends EmailEnv {
   SYNC_HUB: DurableObjectNamespace;
   BLOBS: R2Bucket;
   DB: D1Database;
-  /** Phase 0 only: real device auth lands with accounts in Phase 2. */
+  /** Local development only: lets the old unauthenticated sync route work. */
   DEV_ALLOW_UNAUTHENTICATED: string;
 }
 
+interface DeviceRow {
+  id: string;
+  account_id: string;
+  name: string;
+  os: string;
+  public_key: string;
+  status: "pending" | "approved" | "revoked";
+  wrapped_key: string | null;
+  created_at: number;
+  approved_at: number | null;
+}
+
+type Ctx = Context<{ Bindings: Env }>;
+
 const app = new Hono<{ Bindings: Env }>();
+
+const error = (c: Ctx, status: 400 | 401 | 403 | 404 | 409 | 429 | 502, message: string) =>
+  c.json({ error: message }, status);
+
+async function body<T extends z.ZodTypeAny>(c: Ctx, schema: T): Promise<z.infer<T> | string> {
+  const json = await c.req.json().catch(() => undefined);
+  const parsed = schema.safeParse(json);
+  return parsed.success ? parsed.data : (parsed.error.issues[0]?.message ?? "invalid request");
+}
+
+/** The device behind the request's bearer token, if any. */
+async function device(c: Ctx): Promise<DeviceRow | null> {
+  const token = bearer(c.req.header("Authorization"));
+  if (!token) return null;
+  return c.env.DB.prepare("SELECT * FROM devices WHERE token_hash = ?")
+    .bind(await sha256Hex(token))
+    .first<DeviceRow>();
+}
+
+/** Only an approved device may sync or manage other devices. */
+async function approved(c: Ctx): Promise<DeviceRow | Response> {
+  const d = await device(c);
+  if (!d || d.status === "revoked") return error(c, 401, "sign in again");
+  if (d.status !== "approved") return error(c, 403, "this computer is waiting for approval");
+  return d;
+}
+
+function publicDevice(d: DeviceRow) {
+  return {
+    id: d.id,
+    name: d.name,
+    os: d.os,
+    publicKey: d.public_key,
+    status: d.status,
+    createdAt: d.created_at,
+    approvedAt: d.approved_at,
+  };
+}
 
 app.get("/health", (c) => c.json({ ok: true, service: "slipstra-api" }));
 
+app.post("/v1/auth/email/start", async (c) => {
+  const b = await body(c, StartBody);
+  if (typeof b === "string") return error(c, 400, b);
+  const now = Date.now();
+  const last = await c.env.DB.prepare("SELECT sent_at FROM email_codes WHERE email = ?")
+    .bind(b.email)
+    .first<{ sent_at: number }>();
+  if (last && now - last.sent_at < CODE_RESEND_MS) {
+    return error(c, 429, "wait a few seconds before asking for another code");
+  }
+  const code = newCode();
+  await c.env.DB.prepare(
+    `INSERT INTO email_codes (email, code_hash, expires_at, attempts, sent_at) VALUES (?, ?, ?, 0, ?)
+     ON CONFLICT (email) DO UPDATE SET code_hash = excluded.code_hash,
+       expires_at = excluded.expires_at, attempts = 0, sent_at = excluded.sent_at`,
+  )
+    .bind(b.email, await hashCode(b.email, code), now + CODE_TTL_MS, now)
+    .run();
+  try {
+    await sendCode(c.env, b.email, code);
+  } catch (e) {
+    console.error("sending sign-in code failed", e);
+    return error(c, 502, "couldn't send the email, try again shortly");
+  }
+  // Same answer whether or not the address has an account.
+  return c.json({ sent: true });
+});
+
+app.post("/v1/auth/email/verify", async (c) => {
+  const b = await body(c, VerifyBody);
+  if (typeof b === "string") return error(c, 400, b);
+  const db = c.env.DB;
+  const now = Date.now();
+  const row = await db
+    .prepare("SELECT code_hash, expires_at, attempts FROM email_codes WHERE email = ?")
+    .bind(b.email)
+    .first<{ code_hash: string; expires_at: number; attempts: number }>();
+  const result = checkCode(row, await hashCode(b.email, b.code), now);
+  if (result !== "ok") {
+    if (result === "wrong") {
+      await db
+        .prepare("UPDATE email_codes SET attempts = attempts + 1 WHERE email = ?")
+        .bind(b.email)
+        .run();
+    }
+    const msg = {
+      missing: "ask for a new code",
+      expired: "that code expired, ask for a new one",
+      too_many_attempts: "too many tries, ask for a new code",
+      wrong: "that code isn't right",
+    }[result];
+    return error(c, 401, msg);
+  }
+  await db.prepare("DELETE FROM email_codes WHERE email = ?").bind(b.email).run();
+
+  let account = await db
+    .prepare("SELECT id FROM accounts WHERE email = ?")
+    .bind(b.email)
+    .first<{ id: string }>();
+  const newAccount = !account;
+  if (!account) {
+    account = { id: newId("acct") };
+    await db
+      .prepare("INSERT INTO accounts (id, email, created_at) VALUES (?, ?, ?)")
+      .bind(account.id, b.email, now)
+      .run();
+  }
+  // The first device creates the vault, so it needs no approval.
+  const status = newAccount ? "approved" : "pending";
+  const deviceId = newId("dev");
+  const token = newToken();
+  await db
+    .prepare(
+      `INSERT INTO devices (id, account_id, name, os, public_key, status, token_hash, created_at, approved_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      deviceId,
+      account.id,
+      b.device.name,
+      b.device.os,
+      b.device.publicKey,
+      status,
+      await sha256Hex(token),
+      now,
+      newAccount ? now : null,
+    )
+    .run();
+  return c.json({ accountId: account.id, deviceId, token, status, newAccount });
+});
+
+/** This device's own state; works while pending so it can wait for approval. */
+app.get("/v1/devices/me", async (c) => {
+  const d = await device(c);
+  if (!d || d.status === "revoked") return error(c, 401, "sign in again");
+  return c.json({ ...publicDevice(d), accountId: d.account_id, wrappedKey: d.wrapped_key });
+});
+
+/** The first device registers a verifier so the recovery code can approve devices later. */
+app.put("/v1/account/vault-verifier", async (c) => {
+  const d = await approved(c);
+  if (d instanceof Response) return d;
+  const b = await body(c, VerifierBody);
+  if (typeof b === "string") return error(c, 400, b);
+  const res = await c.env.DB.prepare(
+    "UPDATE accounts SET vault_verifier_hash = ? WHERE id = ? AND vault_verifier_hash IS NULL",
+  )
+    .bind(await sha256Hex(b.verifier), d.account_id)
+    .run();
+  if (!res.meta.changes) return error(c, 409, "the vault already exists");
+  return c.json({ ok: true });
+});
+
+/** A pending device that holds the recovery code approves itself. */
+app.post("/v1/devices/me/recover", async (c) => {
+  const d = await device(c);
+  if (!d || d.status === "revoked") return error(c, 401, "sign in again");
+  const b = await body(c, VerifierBody);
+  if (typeof b === "string") return error(c, 400, b);
+  const acct = await c.env.DB.prepare("SELECT vault_verifier_hash FROM accounts WHERE id = ?")
+    .bind(d.account_id)
+    .first<{ vault_verifier_hash: string | null }>();
+  if (
+    !acct?.vault_verifier_hash ||
+    !timingSafeEqual(acct.vault_verifier_hash, await sha256Hex(b.verifier))
+  ) {
+    return error(c, 403, "that recovery code doesn't match this account");
+  }
+  await c.env.DB.prepare(
+    "UPDATE devices SET status = 'approved', approved_at = ?, approved_by = 'recovery' WHERE id = ?",
+  )
+    .bind(Date.now(), d.id)
+    .run();
+  return c.json({ status: "approved" });
+});
+
+app.get("/v1/devices", async (c) => {
+  const d = await approved(c);
+  if (d instanceof Response) return d;
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM devices WHERE account_id = ? AND status != 'revoked' ORDER BY created_at",
+  )
+    .bind(d.account_id)
+    .all<DeviceRow>();
+  return c.json({ devices: results.map(publicDevice) });
+});
+
+app.post("/v1/devices/:id/approve", async (c) => {
+  const d = await approved(c);
+  if (d instanceof Response) return d;
+  const b = await body(c, ApproveBody);
+  if (typeof b === "string") return error(c, 400, b);
+  const res = await c.env.DB.prepare(
+    `UPDATE devices SET status = 'approved', wrapped_key = ?, approved_at = ?, approved_by = ?
+     WHERE id = ? AND account_id = ? AND status = 'pending'`,
+  )
+    .bind(b.wrappedKey, Date.now(), d.id, c.req.param("id"), d.account_id)
+    .run();
+  if (!res.meta.changes) return error(c, 404, "no computer waiting for approval with that id");
+  return c.json({ status: "approved" });
+});
+
+app.post("/v1/devices/:id/revoke", async (c) => {
+  const d = await approved(c);
+  if (d instanceof Response) return d;
+  const id = c.req.param("id");
+  const res = await c.env.DB.prepare(
+    "UPDATE devices SET status = 'revoked', wrapped_key = NULL WHERE id = ? AND account_id = ? AND status != 'revoked'",
+  )
+    .bind(id, d.account_id)
+    .run();
+  if (!res.meta.changes) return error(c, 404, "no such computer");
+  // Drop its live sync connection too.
+  const hub = c.env.SYNC_HUB.get(c.env.SYNC_HUB.idFromName(d.account_id));
+  await hub.fetch(`https://hub/disconnect?device=${encodeURIComponent(id)}`, { method: "POST" });
+  return c.json({ status: "revoked" });
+});
+
+/** Sync WebSocket for an approved device. The hub trusts the device id set here. */
+app.get("/v1/sync", async (c) => {
+  const d = await approved(c);
+  if (d instanceof Response) return d;
+  const url = new URL("https://hub/connect");
+  url.searchParams.set("device", d.id);
+  const hub = c.env.SYNC_HUB.get(c.env.SYNC_HUB.idFromName(d.account_id));
+  return hub.fetch(new Request(url, c.req.raw));
+});
+
 app.get("/v0/accounts/:accountId/sync", async (c) => {
   if (c.env.DEV_ALLOW_UNAUTHENTICATED !== "true") {
-    return c.json({ error: "device authentication is not implemented yet" }, 401);
+    return c.json({ error: "use /v1/sync with a device token" }, 401);
   }
   const hub = c.env.SYNC_HUB.get(c.env.SYNC_HUB.idFromName(c.req.param("accountId")));
   return hub.fetch(c.req.raw);

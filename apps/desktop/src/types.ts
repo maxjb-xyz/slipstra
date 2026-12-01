@@ -70,3 +70,23 @@ export interface TimelineEntry {
   undoes?: string;
   undoneBy?: string;
 }
+
+export interface AccountState {
+  apiUrl: string;
+  email: string;
+  accountId: string;
+  deviceId: string;
+  status: "pending" | "approved" | "revoked";
+  fingerprint: string;
+  hasVault: boolean;
+}
+
+export interface DeviceSummary {
+  id: string;
+  name: string;
+  os: string;
+  status: "pending" | "approved";
+  fingerprint: string;
+  thisDevice: boolean;
+  createdAt: number;
+}

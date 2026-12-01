@@ -44,6 +44,86 @@ async fn undo(entry_id: String) -> Result<serde_json::Value, String> {
     }
 }
 
+/// Send one request to the agent and turn agent errors into UI errors.
+async fn ask(req: Request) -> Result<Response, String> {
+    match slipstra_ipc::call(&req).await {
+        Ok(Response::Error { message }) => Err(message),
+        Ok(resp) => Ok(resp),
+        Err(_) => Err("The Slipstra agent isn't running.".into()),
+    }
+}
+
+fn api_url() -> String {
+    std::env::var("SLIPSTRA_API_URL").unwrap_or_else(|_| "http://127.0.0.1:8787".into())
+}
+
+#[tauri::command]
+async fn account() -> Result<serde_json::Value, String> {
+    match ask(Request::Account).await? {
+        Response::Account { state } => Ok(state),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+#[tauri::command]
+async fn sign_in_start(email: String) -> Result<(), String> {
+    ask(Request::SignInStart {
+        api_url: api_url(),
+        email,
+    })
+    .await
+    .map(drop)
+}
+
+#[tauri::command]
+async fn sign_in_finish(
+    email: String,
+    code: String,
+    device_name: String,
+) -> Result<serde_json::Value, String> {
+    let req = Request::SignInFinish {
+        api_url: api_url(),
+        email,
+        code,
+        device_name,
+    };
+    match ask(req).await? {
+        Response::SignedIn { result } => Ok(result),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+#[tauri::command]
+async fn devices() -> Result<serde_json::Value, String> {
+    match ask(Request::Devices).await? {
+        Response::Devices { devices } => Ok(devices),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+#[tauri::command]
+async fn approve_device(device_id: String) -> Result<(), String> {
+    ask(Request::ApproveDevice { device_id }).await.map(drop)
+}
+
+#[tauri::command]
+async fn revoke_device(device_id: String) -> Result<(), String> {
+    ask(Request::RevokeDevice { device_id }).await.map(drop)
+}
+
+#[tauri::command]
+async fn recover(code: String) -> Result<serde_json::Value, String> {
+    match ask(Request::Recover { code }).await? {
+        Response::Account { state } => Ok(state),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+#[tauri::command]
+async fn sign_out() -> Result<(), String> {
+    ask(Request::SignOut).await.map(drop)
+}
+
 #[tauri::command]
 async fn agent_status() -> String {
     status_text().await
@@ -72,7 +152,20 @@ fn show_main(app: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![scan, agent_status, timeline, undo])
+        .invoke_handler(tauri::generate_handler![
+            scan,
+            agent_status,
+            timeline,
+            undo,
+            account,
+            sign_in_start,
+            sign_in_finish,
+            devices,
+            approve_device,
+            revoke_device,
+            recover,
+            sign_out
+        ])
         .setup(|app| {
             let status = MenuItem::with_id(app, "status", "Checking agent…", false, None::<&str>)?;
             let open = MenuItem::with_id(app, "open", "Open Slipstra", true, None::<&str>)?;

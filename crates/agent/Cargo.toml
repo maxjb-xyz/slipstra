@@ -10,6 +10,7 @@ rust-version.workspace = true
 slipstra-ipc.workspace = true
 slipstra-scan.workspace = true
 slipstra-apply.workspace = true
+slipstra-account.workspace = true
 slipstra-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
