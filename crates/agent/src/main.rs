@@ -1,11 +1,14 @@
 //! `slipstra-agent`: the always-on, user-level background service. It serves the local API
-//! the desktop app and CLI use. Watchers and sync arrive in Phase 2.
+//! the desktop app and CLI use, and owns the apply engine and its Timeline.
 
 mod service;
 
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
+use slipstra_apply::{ApplyError, Engine};
+use slipstra_core::layers::DeviceContext;
 use slipstra_ipc::{read_msg, transport::Listener, write_msg, Request, Response, SyncState};
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tracing::{info, warn};
@@ -51,7 +54,14 @@ async fn run() -> anyhow::Result<()> {
         )
         .init();
 
-    let started = Instant::now();
+    let data_dir = slipstra_apply::paths::data_dir();
+    let (engine, ctx) = slipstra_apply::open_local(&data_dir)?;
+    info!(data = %data_dir.display(), device = %ctx.device_id, "engine ready");
+    let state = Arc::new(State {
+        started: Instant::now(),
+        engine: Mutex::new(engine),
+        ctx,
+    });
     let endpoint = slipstra_ipc::endpoint();
     let mut listener = Listener::bind(&endpoint)?;
     info!(endpoint = %endpoint.display(), "slipstra-agent listening");
@@ -62,8 +72,9 @@ async fn run() -> anyhow::Result<()> {
         tokio::select! {
             conn = listener.accept() => match conn {
                 Ok(stream) => {
+                    let state = state.clone();
                     tokio::spawn(async move {
-                        if let Err(e) = serve(stream, started).await {
+                        if let Err(e) = serve(stream, state).await {
                             warn!(error = %e, "connection ended with error");
                         }
                     });
@@ -100,9 +111,16 @@ async fn shutdown_signal() {
     }
 }
 
+struct State {
+    started: Instant,
+    /// One apply, undo or plan at a time.
+    engine: Mutex<Engine>,
+    ctx: DeviceContext,
+}
+
 async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
-    started: Instant,
+    state: Arc<State>,
 ) -> Result<(), slipstra_ipc::IpcError> {
     let (r, mut w) = tokio::io::split(stream);
     let mut r = BufReader::new(r);
@@ -112,26 +130,95 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             Err(slipstra_ipc::IpcError::Closed) => return Ok(()),
             Err(e) => return Err(e),
         };
-        write_msg(&mut w, &handle(req, started).await).await?;
+        write_msg(&mut w, &handle(req, state.clone()).await).await?;
     }
 }
 
-async fn handle(req: Request, started: Instant) -> Response {
+fn error(e: impl std::fmt::Display) -> Response {
+    Response::Error {
+        message: e.to_string(),
+    }
+}
+
+fn to_value<T: serde::Serialize>(v: &T) -> serde_json::Value {
+    serde_json::to_value(v).unwrap_or_default()
+}
+
+/// Run engine work off the async threads, holding the engine lock.
+async fn with_engine<F>(state: Arc<State>, f: F) -> Response
+where
+    F: FnOnce(&Engine, &DeviceContext) -> Result<Response, ApplyError> + Send + 'static,
+{
+    let joined = tokio::task::spawn_blocking(move || {
+        let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
+        f(&engine, &state.ctx)
+    })
+    .await;
+    match joined {
+        Ok(Ok(resp)) => resp,
+        Ok(Err(e)) => error(e),
+        Err(e) => error(e),
+    }
+}
+
+async fn handle(req: Request, state: Arc<State>) -> Response {
     match req {
         Request::Ping => Response::Pong {
             version: env!("CARGO_PKG_VERSION").into(),
         },
         Request::Status => Response::Status {
             sync: SyncState::SignedOut,
-            uptime_secs: started.elapsed().as_secs(),
+            uptime_secs: state.started.elapsed().as_secs(),
         },
         Request::Scan => match tokio::task::spawn_blocking(slipstra_scan::scan).await {
             Ok(report) => Response::Scan {
                 report: serde_json::to_value(report).unwrap_or_default(),
             },
-            Err(e) => Response::Error {
-                message: e.to_string(),
-            },
+            Err(e) => error(e),
         },
+        Request::Plan { items } => {
+            with_engine(state, move |e, ctx| {
+                Ok(Response::Plan {
+                    steps: to_value(&e.plan(&items, ctx)?),
+                })
+            })
+            .await
+        }
+        Request::Apply { items, source } => {
+            with_engine(state, move |e, ctx| {
+                let entry = e.apply(&items, ctx, &source)?;
+                info!(entry = %entry.id, steps = entry.steps.len(), "applied");
+                Ok(Response::Entry {
+                    entry: to_value(&entry),
+                })
+            })
+            .await
+        }
+        Request::Timeline { limit } => {
+            with_engine(state, move |e, _| {
+                let mut entries = e.timeline().list()?;
+                entries.truncate(limit.unwrap_or(usize::MAX));
+                Ok(Response::Timeline {
+                    entries: to_value(&entries),
+                })
+            })
+            .await
+        }
+        Request::Undo { entry_id } => {
+            with_engine(state, move |e, _| {
+                let id = match entry_id {
+                    Some(id) => id,
+                    None => e
+                        .timeline()
+                        .latest_undoable()?
+                        .map(|x| x.id)
+                        .ok_or_else(|| ApplyError::NotUndoable("nothing to undo".into()))?,
+                };
+                Ok(Response::Entry {
+                    entry: to_value(&e.undo(&id)?),
+                })
+            })
+            .await
+        }
     }
 }

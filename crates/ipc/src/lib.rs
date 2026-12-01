@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use slipstra_core::Item;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
 pub mod transport;
@@ -15,15 +16,52 @@ pub enum Request {
     Ping,
     Status,
     Scan,
+    /// Dry run: what applying these items would change here.
+    Plan {
+        items: Vec<Item>,
+    },
+    /// Apply these items, all or nothing, and record it in the Timeline.
+    Apply {
+        items: Vec<Item>,
+        source: String,
+    },
+    /// Timeline entries, newest first.
+    Timeline {
+        limit: Option<usize>,
+    },
+    /// Undo a Timeline entry; `None` means the newest change that can be undone.
+    Undo {
+        entry_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
-    Pong { version: String },
-    Status { sync: SyncState, uptime_secs: u64 },
-    Scan { report: serde_json::Value },
-    Error { message: String },
+    Pong {
+        version: String,
+    },
+    Status {
+        sync: SyncState,
+        uptime_secs: u64,
+    },
+    Scan {
+        report: serde_json::Value,
+    },
+    /// `slipstra_apply::PlannedStep` list.
+    Plan {
+        steps: serde_json::Value,
+    },
+    /// A `slipstra_apply::Entry`.
+    Entry {
+        entry: serde_json::Value,
+    },
+    Timeline {
+        entries: serde_json::Value,
+    },
+    Error {
+        message: String,
+    },
 }
 
 /// What the tray/menu-bar icon shows.

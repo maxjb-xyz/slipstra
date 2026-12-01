@@ -1,0 +1,176 @@
+//! Dark mode. Item `look:dark-mode`, value `{ "dark": true }`.
+//!
+//! Removing the item from a profile leaves the current look alone: it only stops syncing.
+
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use slipstra_core::plan::Action;
+use slipstra_core::{Category, Item, Os};
+
+use crate::shell::Shell;
+use crate::{failed, Applier, Result};
+
+pub const ITEM_ID: &str = "look:dark-mode";
+
+const GNOME_SCHEMA: &str = "org.gnome.desktop.interface";
+const WIN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+const WIN_VALUES: [&str; 2] = ["AppsUseLightTheme", "SystemUsesLightTheme"];
+
+pub struct DarkMode {
+    os: Os,
+    shell: Arc<dyn Shell>,
+}
+
+impl DarkMode {
+    pub fn new(os: Os, shell: Arc<dyn Shell>) -> Self {
+        Self { os, shell }
+    }
+
+    fn wanted(item: &Item) -> Result<bool> {
+        item.value
+            .get("dark")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| failed("look:dark-mode needs a true/false \"dark\" value"))
+    }
+
+    fn set_dark(&self, dark: bool) -> Result<()> {
+        match self.os {
+            Os::Linux => self.set_gnome(if dark { "prefer-dark" } else { "default" }),
+            Os::Macos => self.set_mac(dark),
+            Os::Windows => {
+                let light = if dark { 0 } else { 1 };
+                self.set_windows(&[light, light])
+            }
+        }
+    }
+
+    fn set_gnome(&self, scheme: &str) -> Result<()> {
+        self.shell
+            .run_ok("gsettings", &["set", GNOME_SCHEMA, "color-scheme", scheme])
+            .map(drop)
+    }
+
+    fn set_mac(&self, dark: bool) -> Result<()> {
+        let script = format!(
+            "tell application \"System Events\" to tell appearance preferences to set dark mode to {dark}"
+        );
+        self.shell.run_ok("osascript", &["-e", &script]).map(drop)
+    }
+
+    fn set_windows(&self, values: &[u32]) -> Result<()> {
+        for (name, v) in WIN_VALUES.iter().zip(values) {
+            let data = v.to_string();
+            self.shell.run_ok(
+                "reg",
+                &[
+                    "add",
+                    WIN_KEY,
+                    "/v",
+                    name,
+                    "/t",
+                    "REG_DWORD",
+                    "/d",
+                    &data,
+                    "/f",
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn read_windows(&self, name: &str) -> Option<u32> {
+        let out = self
+            .shell
+            .run_ok("reg", &["query", WIN_KEY, "/v", name])
+            .ok()?;
+        parse_reg_dword(&out)
+    }
+}
+
+/// `    AppsUseLightTheme    REG_DWORD    0x0` → 0
+pub fn parse_reg_dword(out: &str) -> Option<u32> {
+    let hex = out
+        .lines()
+        .find(|l| l.contains("REG_DWORD"))?
+        .split_whitespace()
+        .last()?
+        .strip_prefix("0x")?;
+    u32::from_str_radix(hex, 16).ok()
+}
+
+impl Applier for DarkMode {
+    fn name(&self) -> &'static str {
+        "look"
+    }
+
+    fn handles(&self, item: &Item) -> bool {
+        item.category == Category::Look && item.id == ITEM_ID
+    }
+
+    fn describe(&self, action: &Action, item: &Item) -> String {
+        match (action, Self::wanted(item)) {
+            (Action::Remove, _) => "stop syncing light/dark mode (left as it is)".into(),
+            (_, Ok(true)) => "switch to dark mode".into(),
+            (_, Ok(false)) => "switch to light mode".into(),
+            (_, Err(_)) => "set light/dark mode".into(),
+        }
+    }
+
+    fn check(&self, action: &Action, item: &Item) -> std::result::Result<(), String> {
+        if *action == Action::Remove {
+            return Ok(());
+        }
+        Self::wanted(item).map(drop).map_err(|e| e.to_string())
+    }
+
+    fn capture(&self, _item: &Item) -> Result<Value> {
+        Ok(match self.os {
+            Os::Linux => {
+                let raw = self
+                    .shell
+                    .run_ok("gsettings", &["get", GNOME_SCHEMA, "color-scheme"])?;
+                json!({ "gnomeColorScheme": raw.trim().trim_matches('\'') })
+            }
+            // The key only exists in dark mode, so a failed read means light.
+            Os::Macos => json!({
+                "dark": self
+                    .shell
+                    .run_ok("defaults", &["read", "-g", "AppleInterfaceStyle"])
+                    .is_ok_and(|s| s.trim() == "Dark")
+            }),
+            Os::Windows => json!({
+                "appsUseLightTheme": self.read_windows(WIN_VALUES[0]),
+                "systemUsesLightTheme": self.read_windows(WIN_VALUES[1]),
+            }),
+        })
+    }
+
+    fn apply(&self, item: &Item) -> Result<()> {
+        self.set_dark(Self::wanted(item)?)
+    }
+
+    fn remove(&self, _item: &Item) -> Result<()> {
+        Ok(())
+    }
+
+    fn restore(&self, _item: &Item, before: &Value) -> Result<()> {
+        match self.os {
+            Os::Linux => match before.get("gnomeColorScheme").and_then(Value::as_str) {
+                Some(scheme) => self.set_gnome(scheme),
+                None => Ok(()),
+            },
+            Os::Macos => match before.get("dark").and_then(Value::as_bool) {
+                Some(dark) => self.set_mac(dark),
+                None => Ok(()),
+            },
+            Os::Windows => {
+                let get = |k: &str| before.get(k).and_then(Value::as_u64).map(|v| v as u32);
+                // A value that didn't exist before means Windows' default, light.
+                let apps = get("appsUseLightTheme").unwrap_or(1);
+                let system = get("systemUsesLightTheme").unwrap_or(1);
+                self.set_windows(&[apps, system])
+            }
+        }
+    }
+}

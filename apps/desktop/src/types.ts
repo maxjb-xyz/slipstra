@@ -47,3 +47,26 @@ export function formatBytes(n: number): string {
   const i = Math.min(Math.floor(Math.log(n) / Math.log(1000)), units.length - 1);
   return `${(n / 1000 ** i).toFixed(i >= 3 ? 1 : 0)} ${units[i]}`;
 }
+
+export type Outcome =
+  | { status: "done" | "not_run" | "restored" }
+  | { status: "skipped"; reason: string }
+  | { status: "failed" | "restore_failed"; error: string };
+
+export interface TimelineStep {
+  item: { id: string; category: string };
+  action: "add" | "update" | "remove";
+  description: string;
+  outcome: Outcome;
+}
+
+export interface TimelineEntry {
+  id: string;
+  atMillis: number;
+  kind: "applied" | "rolled_back" | "undo" | "undo_incomplete";
+  error?: string;
+  source: string;
+  steps: TimelineStep[];
+  undoes?: string;
+  undoneBy?: string;
+}

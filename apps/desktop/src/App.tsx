@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { Developer } from "./pages/Developer";
 import { MySetup } from "./pages/MySetup";
+import { Timeline } from "./pages/Timeline";
 import type { ScanReport } from "./types";
 
 const NAV = [
@@ -92,7 +93,8 @@ export function App() {
           <MySetup report={report} selected={selected} onSelect={setSelected} />
         )}
         {page === "Developer" && report && <Developer report={report} />}
-        {!needsScan && page !== "Home" && (
+        {page === "Timeline" && <Timeline />}
+        {!needsScan && page !== "Home" && page !== "Timeline" && (
           <section className="panel">
             <p className="muted">Coming with live sync.</p>
           </section>

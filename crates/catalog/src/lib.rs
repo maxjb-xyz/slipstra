@@ -58,35 +58,52 @@ pub fn load(dir: &Path) -> Result<BTreeMap<String, CatalogApp>, CatalogError> {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let text = std::fs::read_to_string(&path)?;
-        let app: CatalogApp =
-            serde_yaml::from_str(&text).map_err(|source| CatalogError::Parse {
-                file: file.clone(),
-                source,
-            })?;
-        let invalid = |problem: &str| CatalogError::Invalid {
-            file: file.clone(),
-            problem: problem.into(),
-        };
-        if file != format!("{}.yaml", app.id) {
-            return Err(invalid("file name must be <id>.yaml"));
-        }
-        if !app
-            .id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        {
-            return Err(invalid("id must be lowercase letters, digits and dashes"));
-        }
-        if app.packages.is_empty() {
-            return Err(invalid("needs at least one package"));
-        }
-        if app.packages.brew.is_some() && app.packages.brew_cask.is_some() {
-            return Err(invalid("use either brew or brew_cask, not both"));
-        }
+        let app = parse(&file, &std::fs::read_to_string(&path)?)?;
         out.insert(app.id.clone(), app);
     }
     Ok(out)
+}
+
+include!(concat!(env!("OUT_DIR"), "/builtin.rs"));
+
+/// The catalog built into this binary from `catalog/apps` at compile time.
+pub fn builtin() -> BTreeMap<String, CatalogApp> {
+    BUILTIN
+        .iter()
+        .map(|(file, text)| {
+            let app = parse(file, text).expect("catalog is validated by tests at build time");
+            (app.id.clone(), app)
+        })
+        .collect()
+}
+
+/// Parse and validate one catalog file.
+pub fn parse(file: &str, text: &str) -> Result<CatalogApp, CatalogError> {
+    let app: CatalogApp = serde_yaml::from_str(text).map_err(|source| CatalogError::Parse {
+        file: file.into(),
+        source,
+    })?;
+    let invalid = |problem: &str| CatalogError::Invalid {
+        file: file.into(),
+        problem: problem.into(),
+    };
+    if file != format!("{}.yaml", app.id) {
+        return Err(invalid("file name must be <id>.yaml"));
+    }
+    if !app
+        .id
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err(invalid("id must be lowercase letters, digits and dashes"));
+    }
+    if app.packages.is_empty() {
+        return Err(invalid("needs at least one package"));
+    }
+    if app.packages.brew.is_some() && app.packages.brew_cask.is_some() {
+        return Err(invalid("use either brew or brew_cask, not both"));
+    }
+    Ok(app)
 }
 
 #[cfg(test)]
@@ -98,6 +115,7 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/apps");
         let catalog = load(&dir).unwrap();
         assert!(catalog.len() >= 25);
+        assert_eq!(builtin(), catalog);
         assert_eq!(
             catalog["vscode"].packages.winget.as_deref(),
             Some("Microsoft.VisualStudioCode")
