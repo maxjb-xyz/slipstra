@@ -4,9 +4,9 @@ Status: proposed, 2026-12-01 (revised after outside review). Needs confirmation 
 
 ## Two key namespaces from day one
 
-| Namespace | Encrypted with | Who can read it | Used for |
-| --- | --- | --- | --- |
-| **Personal vault** | The user's profile key, held only on their devices | The user's devices only. Not Cloudflare, not an employer | Everything a person syncs for themselves |
+| Namespace             | Encrypted with                                                            | Who can read it                                                   | Used for                                                                   |
+| --------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| **Personal vault**    | The user's profile key, held only on their devices                        | The user's devices only. Not Cloudflare, not an employer          | Everything a person syncs for themselves                                   |
 | **Org-managed scope** | An org key held by the org, plus signed plaintext metadata for compliance | The org's console (the org Durable Object) and the user's devices | Golden setups, drift state, migrations, on/offboarding of company machines |
 
 A managed device can hold both. Items an org pushes or must audit live in the org scope; the person's own items stay in their vault, and the org cannot read them. Drift is computed from org-scope data and signed device metadata (app ids, versions, setting hashes), never from the personal vault. The app shows clearly which items the org can see.
