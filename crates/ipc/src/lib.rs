@@ -114,3 +114,23 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::transport::{same_user, Listener};
+
+    #[tokio::test]
+    async fn accepts_same_user_over_the_socket() {
+        let dir = std::env::temp_dir().join(format!("slipstra-ipc-test-{}", std::process::id()));
+        let path = dir.join("agent.sock");
+        let mut listener = Listener::bind(&path).unwrap();
+        let client = tokio::spawn({
+            let path = path.clone();
+            async move { tokio::net::UnixStream::connect(&path).await.unwrap() }
+        });
+        let server_side = listener.accept().await.unwrap();
+        assert!(same_user(&server_side));
+        client.await.unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

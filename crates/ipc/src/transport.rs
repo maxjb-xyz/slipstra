@@ -42,9 +42,23 @@ mod unix {
             Ok(Self(l))
         }
 
+        /// Accept the next connection from a process running as this same user. Connections
+        /// from other users are dropped, on top of the socket's 0600 permissions.
         pub async fn accept(&mut self) -> std::io::Result<UnixStream> {
-            Ok(self.0.accept().await?.0)
+            loop {
+                let (stream, _) = self.0.accept().await?;
+                if same_user(&stream) {
+                    return Ok(stream);
+                }
+            }
         }
+    }
+
+    /// Whether the peer process runs as the user this process runs as.
+    pub fn same_user(stream: &UnixStream) -> bool {
+        // SAFETY: getuid has no preconditions and cannot fail.
+        let me = unsafe { libc::getuid() };
+        stream.peer_cred().map(|c| c.uid() == me).unwrap_or(false)
     }
 }
 
@@ -70,6 +84,9 @@ mod windows {
     }
 
     impl Listener {
+        /// Named pipes reject remote clients, and their default security descriptor gives write
+        /// access only to the creating user, SYSTEM and administrators. Phase 1 replaces that
+        /// with an explicit DACL for the current user only.
         pub fn bind(path: &Path) -> std::io::Result<Self> {
             let next = ServerOptions::new()
                 .first_pipe_instance(true)
