@@ -67,6 +67,14 @@ enum Command {
     Recover,
     /// Sign this computer out.
     Signout,
+    /// Show sync status and the synced profile.
+    Sync {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change synced items from a file (a profile or a list of items). They're applied here
+    /// and on your other computers.
+    Edit { file: PathBuf },
 }
 
 fn api_url(arg: Option<String>) -> String {
@@ -350,6 +358,52 @@ async fn run() -> anyhow::Result<()> {
             if let Response::Account { state } = agent(Request::Recover { code }).await? {
                 print_account(&state);
             }
+        }
+        Command::Sync { json } => {
+            if let Response::Sync { status, items } = agent(Request::SyncStatus).await? {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &serde_json::json!({ "status": status, "items": items })
+                        )?
+                    );
+                } else if status.is_null() {
+                    println!("Not syncing: sign in and approve this computer first.");
+                } else {
+                    let connected = status.get("connected") == Some(&Value::Bool(true));
+                    let pending = status.get("pending").and_then(Value::as_u64).unwrap_or(0);
+                    println!(
+                        "{}{}",
+                        if connected { "Connected" } else { "Offline" },
+                        if pending > 0 {
+                            format!(", {pending} change(s) waiting to send")
+                        } else {
+                            String::new()
+                        }
+                    );
+                    if let Some(err) = status.get("lastError").and_then(Value::as_str) {
+                        println!("Last problem: {err}");
+                    }
+                    let items = items.as_array().cloned().unwrap_or_default();
+                    println!("{} synced item(s)", items.len());
+                    for i in &items {
+                        let scope = i.get("scope").map(|sc| s(sc, "layer")).unwrap_or("");
+                        let deleted = if i.get("deleted") == Some(&Value::Bool(true)) {
+                            " (removed)"
+                        } else {
+                            ""
+                        };
+                        println!("  {} [{scope}]{deleted}", s(i, "id"));
+                    }
+                }
+            }
+        }
+        Command::Edit { file } => {
+            let items = read_items(&file)?;
+            let n = items.len();
+            agent(Request::Edit { items }).await?;
+            println!("Saved {n} item(s). They're applied here and sent to your other computers.");
         }
         Command::Signout => {
             agent(Request::SignOut).await?;

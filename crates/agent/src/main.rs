@@ -2,6 +2,7 @@
 //! the desktop app and CLI use, and owns the apply engine and its Timeline.
 
 mod service;
+mod sync;
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -10,7 +11,7 @@ use clap::{Parser, Subcommand};
 use slipstra_account::Account;
 use slipstra_apply::{ApplyError, Engine};
 use slipstra_core::layers::DeviceContext;
-use slipstra_ipc::{read_msg, transport::Listener, write_msg, Request, Response, SyncState};
+use slipstra_ipc::{read_msg, transport::Listener, write_msg, Request, Response};
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tracing::{info, warn};
 
@@ -64,9 +65,27 @@ async fn run() -> anyhow::Result<()> {
     );
     let state = Arc::new(State {
         started: Instant::now(),
+        data_dir: data_dir.clone(),
+        sync: tokio::sync::Mutex::new(None),
         engine: Mutex::new(engine),
         ctx,
         account,
+    });
+    // Start sync when signed in, and keep checking: a computer waiting for approval picks
+    // up its key and starts syncing on its own.
+    tokio::spawn({
+        let state = state.clone();
+        async move {
+            loop {
+                if state.account.state().ok().flatten().is_some_and(|a| {
+                    a.status == "pending" || (a.status == "approved" && !a.has_vault)
+                }) {
+                    let _ = state.account.refresh().await;
+                }
+                sync::reconcile(&state).await;
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            }
+        }
     });
     let endpoint = slipstra_ipc::endpoint();
     let mut listener = Listener::bind(&endpoint)?;
@@ -117,12 +136,15 @@ async fn shutdown_signal() {
     }
 }
 
-struct State {
+pub struct State {
     started: Instant,
+    data_dir: std::path::PathBuf,
+    /// The sync client while this computer is signed in and approved.
+    sync: tokio::sync::Mutex<Option<sync::Runtime>>,
     /// One apply, undo or plan at a time.
-    engine: Mutex<Engine>,
-    ctx: DeviceContext,
-    account: Account,
+    pub engine: Mutex<Engine>,
+    pub ctx: DeviceContext,
+    pub account: Account,
 }
 
 async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
@@ -137,7 +159,18 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             Err(slipstra_ipc::IpcError::Closed) => return Ok(()),
             Err(e) => return Err(e),
         };
-        write_msg(&mut w, &handle(req, state.clone()).await).await?;
+        let changes_account = matches!(
+            req,
+            Request::SignInFinish { .. }
+                | Request::Account
+                | Request::Recover { .. }
+                | Request::SignOut
+        );
+        let resp = handle(req, state.clone()).await;
+        if changes_account {
+            sync::reconcile(&state).await;
+        }
+        write_msg(&mut w, &resp).await?;
     }
 }
 
@@ -181,10 +214,7 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             version: env!("CARGO_PKG_VERSION").into(),
         },
         Request::Status => Response::Status {
-            sync: match state.account.state() {
-                Ok(Some(_)) => SyncState::Paused,
-                _ => SyncState::SignedOut,
-            },
+            sync: sync::tray_state(&state).await,
             uptime_secs: state.started.elapsed().as_secs(),
         },
         Request::Scan => match tokio::task::spawn_blocking(slipstra_scan::scan).await {
@@ -282,6 +312,42 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             Err(e) => error(e),
         },
         Request::SignOut => ok(state.account.sign_out().await),
+        Request::Edit { items } => {
+            let guard = state.sync.lock().await;
+            let Some(rt) = guard.as_ref() else {
+                return error("sign in and approve this computer to sync");
+            };
+            let all = {
+                let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+                r.edit(items);
+                if let Err(e) = r.save() {
+                    return error(e);
+                }
+                r.items().to_vec()
+            };
+            rt.wake.notify_one();
+            drop(guard);
+            sync::apply(state.clone(), all, "desktop").await;
+            Response::Ok
+        }
+        Request::SyncStatus => match state.sync.lock().await.as_ref() {
+            Some(rt) => {
+                let items = rt
+                    .replica
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .items()
+                    .to_vec();
+                Response::Sync {
+                    status: to_value(&*rt.status.borrow()),
+                    items: to_value(&items),
+                }
+            }
+            None => Response::Sync {
+                status: serde_json::Value::Null,
+                items: serde_json::Value::Array(vec![]),
+            },
+        },
         Request::Undo { entry_id } => {
             with_engine(state, move |e, _| {
                 let id = match entry_id {

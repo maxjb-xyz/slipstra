@@ -1,0 +1,20 @@
+# ADR 0004: Sync client
+
+Status: accepted, 2026-12-01.
+
+The agent keeps a local **replica** of the profile: every item on every scope layer, the hybrid logical clock, the last hub sequence number read, and the local edits not yet acknowledged. It's stored per account in `sync/<account id>/replica.json`.
+
+## Flow
+
+- **Local edit**: stamp with the clock, keep it in the replica, mark it pending, apply it here through the apply engine, then push it encrypted. Pending edits survive restarts and go out on the next connection.
+- **Push**: one batch (up to 500 ops) in flight at a time. The hub answers in order on one socket, so the next ack belongs to that batch. Edits made after the batch was sent stay pending.
+- **Pull**: on connect, after every `ops` message (including broadcasts, to close any gap), and every five minutes as a safety net. An empty page moves the cursor to the hub's head.
+- **Merge**: newest version wins per item and scope layer. The device observes every stamp it receives, so its next edit sorts after it.
+- **Apply**: when the merged profile changes, the agent applies this computer's effective view through the engine (source `sync`). Each change gets snapshots and a Timeline entry, like any other apply.
+- **Reconnect**: backoff from 1 s to 60 s. A 401/403 (pending or revoked device) waits 60 s. The agent starts sync once the computer is approved and holds the profile key, and stops it on sign-out.
+
+## Known gaps
+
+- Undoing a synced change holds only until the next synced change arrives, which re-applies the profile. A "keep this computer as it is" override (device-scoped item or `excludedOn`) is the real fix and comes with the overrides UI.
+- Conflicting edits are resolved by last writer wins. The losing version isn't shown to the person yet.
+- Snapshots and log compaction are built on the hub but unused, as decided for v1.

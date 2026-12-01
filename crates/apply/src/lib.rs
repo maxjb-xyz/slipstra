@@ -223,6 +223,17 @@ impl Engine {
             }
         }
 
+        if records.is_empty() {
+            // Nothing to do: return an entry for the caller but keep it out of the Timeline.
+            return Ok(Entry::new(
+                0,
+                EntryKind::Applied,
+                source,
+                records,
+                applied_before,
+                None,
+            ));
+        }
         let kind = match &error {
             None => EntryKind::Applied,
             Some(e) => {
