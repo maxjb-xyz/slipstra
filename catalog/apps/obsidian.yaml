@@ -1,0 +1,6 @@
+id: obsidian
+name: Obsidian
+packages:
+  winget: Obsidian.Obsidian
+  brew_cask: obsidian
+  flatpak: md.obsidian.Obsidian

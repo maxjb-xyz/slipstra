@@ -1,0 +1,6 @@
+id: bitwarden
+name: Bitwarden
+packages:
+  winget: Bitwarden.Bitwarden
+  brew_cask: bitwarden
+  flatpak: com.bitwarden.desktop

@@ -1,0 +1,5 @@
+id: powershell
+name: PowerShell
+packages:
+  winget: Microsoft.PowerShell
+  brew_cask: powershell

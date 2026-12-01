@@ -1,0 +1,6 @@
+id: firefox
+name: Firefox
+packages:
+  winget: Mozilla.Firefox
+  brew_cask: firefox
+  flatpak: org.mozilla.firefox

@@ -1,0 +1,5 @@
+id: git
+name: Git
+packages:
+  winget: Git.Git
+  brew: git

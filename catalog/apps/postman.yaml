@@ -1,0 +1,6 @@
+id: postman
+name: Postman
+packages:
+  winget: Postman.Postman
+  brew_cask: postman
+  flatpak: com.getpostman.Postman

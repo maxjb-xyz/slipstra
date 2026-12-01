@@ -1,0 +1,6 @@
+id: signal
+name: Signal
+packages:
+  winget: OpenWhisperSystems.Signal
+  brew_cask: signal
+  flatpak: org.signal.Signal

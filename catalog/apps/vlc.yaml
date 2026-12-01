@@ -1,0 +1,6 @@
+id: vlc
+name: VLC media player
+packages:
+  winget: VideoLAN.VLC
+  brew_cask: vlc
+  flatpak: org.videolan.VLC

@@ -1,14 +1,50 @@
-//! `slipstra-agent`: runs as a user-level service (LaunchAgent, systemd user unit, Windows
-//! logon task) and serves the local API. Sync, watchers and snapshots arrive in Phases 1 and 2.
+//! `slipstra-agent`: the always-on, user-level background service. It serves the local API
+//! the desktop app and CLI use. Watchers and sync arrive in Phase 2.
+
+mod service;
 
 use std::time::Instant;
 
+use clap::{Parser, Subcommand};
 use slipstra_ipc::{read_msg, transport::Listener, write_msg, Request, Response, SyncState};
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tracing::{info, warn};
 
+#[derive(Parser)]
+#[command(name = "slipstra-agent", version, about = "Slipstra background agent")]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the agent in the foreground (what the login service runs).
+    Run,
+    /// Start the agent at every login for this user.
+    Install,
+    /// Stop starting the agent at login.
+    Uninstall,
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    match Cli::parse().command.unwrap_or(Command::Run) {
+        Command::Run => run().await,
+        Command::Install => {
+            service::install()?;
+            println!("installed: {}", service::definition_path()?.display());
+            Ok(())
+        }
+        Command::Uninstall => {
+            service::uninstall()?;
+            println!("uninstalled");
+            Ok(())
+        }
+    }
+}
+
+async fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -20,6 +56,8 @@ async fn main() -> anyhow::Result<()> {
     let mut listener = Listener::bind(&endpoint)?;
     info!(endpoint = %endpoint.display(), "slipstra-agent listening");
 
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown);
     loop {
         tokio::select! {
             conn = listener.accept() => match conn {
@@ -32,11 +70,33 @@ async fn main() -> anyhow::Result<()> {
                 }
                 Err(e) => warn!(error = %e, "accept failed"),
             },
-            _ = tokio::signal::ctrl_c() => {
+            _ = &mut shutdown => {
                 info!("shutting down");
                 return Ok(());
             }
         }
+    }
+}
+
+/// Ctrl-C everywhere, plus SIGTERM on Unix (what launchd and systemd send on stop).
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut term =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async {
+                match term.as_mut() {
+                    Some(t) => { t.recv().await; }
+                    None => std::future::pending::<()>().await,
+                }
+            } => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
     }
 }
 

@@ -77,3 +77,118 @@ h1 {
   padding: 6px 0;
   border-bottom: 1px solid var(--sl-hairline);
 }
+.agent-status {
+  margin-top: auto;
+  padding: 10px;
+  font-size: 12px;
+}
+.btn-secondary {
+  background: transparent;
+  color: var(--sl-text);
+  border: 1px solid var(--sl-hairline);
+  border-radius: var(--sl-radius-control);
+  padding: 7px 12px;
+  font: inherit;
+  cursor: pointer;
+  margin-top: 16px;
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+.tab {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--sl-radius-control);
+  color: var(--sl-text-secondary);
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+.tab.active {
+  color: var(--sl-text);
+  border-color: var(--sl-hairline);
+  background: var(--sl-glass-strong);
+}
+.picklist {
+  border: 1px solid var(--sl-hairline);
+  border-radius: var(--sl-radius-panel);
+  margin-bottom: 10px;
+}
+.picklist-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.picklist-title {
+  flex: 1;
+  display: flex;
+  gap: 6px;
+  background: none;
+  border: 0;
+  color: var(--sl-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+.chevron {
+  width: 12px;
+  color: var(--sl-text-secondary);
+}
+.count {
+  font-size: 12px;
+}
+.picklist-items {
+  list-style: none;
+  margin: 0;
+  padding: 4px 12px 10px 34px;
+  max-height: 320px;
+  overflow: auto;
+  border-top: 1px solid var(--sl-hairline);
+}
+.picklist-items li label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 0;
+}
+.picklist-items .size {
+  margin-left: auto;
+  font-size: 12px;
+}
+input[type="checkbox"] {
+  accent-color: var(--sl-accent);
+}
+.facts {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 8px 16px;
+  margin: 0;
+}
+.facts dt {
+  color: var(--sl-text-secondary);
+}
+.facts dd {
+  margin: 0;
+  word-break: break-word;
+}
+.facts.summary {
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 18px;
+}
+.facts.summary div {
+  border: 1px solid var(--sl-hairline);
+  border-radius: var(--sl-radius-panel);
+  padding: 10px 12px;
+}
+.facts.summary dd {
+  font-size: 20px;
+  font-weight: 600;
+}
+.note {
+  margin-top: 14px;
+  font-size: 12px;
+}

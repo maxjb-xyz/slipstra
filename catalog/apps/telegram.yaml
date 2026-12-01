@@ -1,0 +1,6 @@
+id: telegram
+name: Telegram Desktop
+packages:
+  winget: Telegram.TelegramDesktop
+  brew_cask: telegram-desktop
+  flatpak: org.telegram.desktop

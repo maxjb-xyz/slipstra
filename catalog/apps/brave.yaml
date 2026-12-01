@@ -1,0 +1,6 @@
+id: brave
+name: Brave
+packages:
+  winget: Brave.Brave
+  brew_cask: brave-browser
+  flatpak: com.brave.Browser

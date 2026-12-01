@@ -1,0 +1,6 @@
+id: spotify
+name: Spotify
+packages:
+  winget: Spotify.Spotify
+  brew_cask: spotify
+  flatpak: com.spotify.Client

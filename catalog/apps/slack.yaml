@@ -1,0 +1,6 @@
+id: slack
+name: Slack
+packages:
+  winget: SlackTechnologies.Slack
+  brew_cask: slack
+  flatpak: com.slack.Slack

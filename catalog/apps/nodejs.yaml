@@ -1,0 +1,5 @@
+id: nodejs
+name: Node.js
+packages:
+  winget: OpenJS.NodeJS.LTS
+  brew: node

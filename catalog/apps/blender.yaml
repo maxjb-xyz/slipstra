@@ -1,0 +1,6 @@
+id: blender
+name: Blender
+packages:
+  winget: BlenderFoundation.Blender
+  brew_cask: blender
+  flatpak: org.blender.Blender

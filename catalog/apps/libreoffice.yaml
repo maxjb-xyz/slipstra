@@ -1,0 +1,6 @@
+id: libreoffice
+name: LibreOffice
+packages:
+  winget: TheDocumentFoundation.LibreOffice
+  brew_cask: libreoffice
+  flatpak: org.libreoffice.LibreOffice
