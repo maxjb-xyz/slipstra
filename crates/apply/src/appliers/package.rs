@@ -6,6 +6,10 @@
 //! helper install apt <catalog id>`, which shows the system's password prompt and only
 //! installs packages the catalog lists.
 //!
+//! A Mac without Homebrew gets it set up on the first install: the agent downloads
+//! Homebrew's signed installer package, checks it with Gatekeeper, and installs it with
+//! macOS's own admin password prompt, once.
+//!
 //! Removing an app from a profile never uninstalls it; it only stops syncing it. An app is
 //! uninstalled only when undo reverses the install that Slipstra itself did.
 
@@ -136,7 +140,12 @@ impl Manager {
     }
 }
 
+/// Homebrew's official installer package, signed and notarized.
+const HOMEBREW_PKG: &str = "https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg";
+
 pub struct Packages {
+    /// Held while a package manager is set up, so two installs don't both set it up.
+    setup: std::sync::Mutex<()>,
     os: Os,
     shell: Arc<dyn Shell>,
     catalog: BTreeMap<String, CatalogApp>,
@@ -147,6 +156,7 @@ pub struct Packages {
 impl Packages {
     pub fn new(os: Os, shell: Arc<dyn Shell>, catalog: BTreeMap<String, CatalogApp>) -> Self {
         Self {
+            setup: std::sync::Mutex::new(()),
             os,
             shell,
             catalog,
@@ -237,6 +247,10 @@ impl Packages {
 
     fn installed(&self, m: Manager, pkg: &str) -> Result<bool> {
         let (program, args) = m.query(pkg);
+        // Not installed when the package manager itself isn't here yet.
+        if !self.shell.has(program) {
+            return Ok(false);
+        }
         let out = self
             .shell
             .run(program, &args)
@@ -250,8 +264,57 @@ impl Packages {
             })
     }
 
+    /// Whether Slipstra will set up `m` itself before using it.
+    fn sets_up(&self, m: Manager) -> bool {
+        matches!(m, Manager::Brew | Manager::BrewCask)
+            && self.os == Os::Macos
+            && !self.shell.has(m.program())
+    }
+
+    /// Set up the package manager when it's missing and Slipstra knows how.
+    fn ensure(&self, m: Manager) -> Result<()> {
+        let _one = self.setup.lock().unwrap_or_else(|e| e.into_inner());
+        if self.sets_up(m) {
+            self.setup_homebrew()?;
+        }
+        Ok(())
+    }
+
+    /// Download Homebrew's installer package, check that Gatekeeper accepts it (signed and
+    /// notarized), and install it with macOS's admin password prompt.
+    fn setup_homebrew(&self) -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("slipstra-homebrew-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let pkg = dir.join("Homebrew.pkg");
+        let path = pkg.display().to_string();
+        if path.contains(['"', '\\']) {
+            return Err(failed("the temporary folder's path can't be used"));
+        }
+        let result = (|| {
+            self.shell.run_ok(
+                "curl",
+                &["-fsSL", "--retry", "2", "-o", &path, HOMEBREW_PKG],
+            )?;
+            self.shell
+                .run_ok("spctl", &["--assess", "--type", "install", &path])
+                .map_err(|_| failed("the Homebrew installer didn't pass Gatekeeper's check"))?;
+            let script = format!(
+                "do shell script \"/usr/sbin/installer -pkg \" & quoted form of \"{path}\" & \" -target /\" with administrator privileges with prompt \"Slipstra is setting up Homebrew to install your apps.\""
+            );
+            self.shell
+                .run_ok("osascript", &["-e", &script])
+                .map_err(|e| failed(format!("Homebrew wasn't set up: {e}")))
+                .map(drop)
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
     /// Run `install` or `remove` for the item's app: directly, or through the helper.
     fn change(&self, item: &Item, m: Manager, pkg: &str, install: bool) -> Result<()> {
+        if install {
+            self.ensure(m)?;
+        }
         let Some(manager) = m.helper_name() else {
             let args = if install {
                 m.install_args(pkg)
@@ -296,6 +359,9 @@ impl Applier for Packages {
                 m.label(),
                 m.password_note()
             ),
+            (_, Ok((m, _))) if self.sets_up(m) => {
+                format!("install {name} with Homebrew (sets up Homebrew first, asks for your password once)")
+            }
             (_, Ok((m, _))) => format!("install {name} with {}{}", m.label(), m.password_note()),
             _ => format!("install {name}"),
         }
@@ -306,7 +372,7 @@ impl Applier for Packages {
             return Ok(());
         }
         let (m, _) = self.choose(item)?;
-        if !self.shell.has(m.program()) {
+        if !self.shell.has(m.program()) && !self.sets_up(m) {
             return Err(format!("{} isn't installed on this computer", m.label()));
         }
         if m.helper_name().is_some() && !self.shell.has("pkexec") {

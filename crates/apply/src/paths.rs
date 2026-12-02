@@ -9,6 +9,48 @@ pub fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Folders where package managers and per-user tools live, which a login service's PATH
+/// leaves out: launchd starts the agent with only `/usr/bin:/bin:/usr/sbin:/sbin`, and a
+/// systemd user unit doesn't read the shell's profile either. Without them the agent can't
+/// find Homebrew, cargo or npm even when they're installed. Folders that don't exist yet are
+/// kept, so a package manager Slipstra sets up is found straight away.
+pub fn tool_dirs(home: Option<&std::path::Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if cfg!(target_os = "macos") {
+        dirs.extend(
+            ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"].map(PathBuf::from),
+        );
+    } else if cfg!(target_os = "linux") {
+        dirs.extend(["/usr/local/bin", "/var/lib/flatpak/exports/bin"].map(PathBuf::from));
+    }
+    if let Some(h) = home {
+        dirs.push(h.join(".cargo/bin"));
+        if !cfg!(windows) {
+            dirs.push(h.join(".local/bin"));
+        }
+        if cfg!(target_os = "linux") {
+            dirs.push(h.join(".local/share/flatpak/exports/bin"));
+        }
+    }
+    dirs
+}
+
+/// `path` with [`tool_dirs`] added after what's already there, each once.
+pub fn with_tool_dirs(
+    path: Option<&std::ffi::OsStr>,
+    home: Option<&std::path::Path>,
+) -> std::ffi::OsString {
+    let mut all: Vec<PathBuf> = path
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+    for d in tool_dirs(home) {
+        if !all.contains(&d) {
+            all.push(d);
+        }
+    }
+    std::env::join_paths(all).unwrap_or_else(|_| path.map(Into::into).unwrap_or_default())
+}
+
 /// The agent's data folder: Timeline, applied state, snapshots.
 ///
 /// - Windows: `%LOCALAPPDATA%\Slipstra`
@@ -42,6 +84,25 @@ pub fn device_id(data_dir: &std::path::Path) -> std::io::Result<String> {
             let id = uuid::Uuid::new_v4().to_string();
             std::fs::write(&path, &id)?;
             Ok(id)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tool_dir_tests {
+    use super::*;
+
+    #[test]
+    fn tool_dirs_are_added_once_after_the_path() {
+        let home = PathBuf::from("/home/u");
+        let first = with_tool_dirs(Some("/usr/bin:/bin".as_ref()), Some(&home));
+        let again = with_tool_dirs(Some(&first), Some(&home));
+        assert_eq!(first, again);
+        let dirs: Vec<PathBuf> = std::env::split_paths(&first).collect();
+        assert_eq!(dirs[0], PathBuf::from("/usr/bin"));
+        assert!(dirs.contains(&home.join(".cargo/bin")));
+        if cfg!(target_os = "macos") {
+            assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
         }
     }
 }
