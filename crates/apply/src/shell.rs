@@ -26,7 +26,10 @@ pub trait Shell: Send + Sync {
                     if !ext.is_empty() {
                         p.set_extension(ext);
                     }
+                    // winget is an "app execution alias" in WindowsApps: a reparse point
+                    // that metadata can't follow, so is_file says no. It still runs.
                     p.is_file()
+                        || (cfg!(windows) && p.symlink_metadata().is_ok_and(|m| !m.is_dir()))
                 })
             })
         })

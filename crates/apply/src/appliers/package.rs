@@ -13,6 +13,10 @@
 //! Homebrew's signed installer package, checks it with Gatekeeper, and installs it with
 //! macOS's own admin password prompt, once.
 //!
+//! On Windows, winget comes with App Installer. A new Windows account can be missing it
+//! until the Store gets round to registering it, so the agent registers it itself
+//! (`Add-AppxPackage -RegisterByFamilyName`), which needs no admin rights.
+//!
 //! Removing an app from a profile never uninstalls it; it only stops syncing it. An app is
 //! uninstalled only when undo reverses the install that Slipstra itself did.
 
@@ -157,6 +161,8 @@ impl Manager {
     }
 }
 
+/// App Installer, which brings winget.
+const APP_INSTALLER: &str = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe";
 /// Homebrew's official installer package, signed and notarized.
 const HOMEBREW_PKG: &str = "https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg";
 
@@ -341,18 +347,37 @@ impl Packages {
 
     /// Whether Slipstra will set up `m` itself before using it.
     fn sets_up(&self, m: Manager) -> bool {
-        matches!(m, Manager::Brew | Manager::BrewCask)
-            && self.os == Os::Macos
-            && !self.shell.has(m.program())
+        let os = match m {
+            Manager::Brew | Manager::BrewCask => Os::Macos,
+            Manager::Winget => Os::Windows,
+            _ => return false,
+        };
+        self.os == os && !self.shell.has(m.program())
     }
 
     /// Set up the package manager when it's missing and Slipstra knows how.
     fn ensure(&self, m: Manager) -> Result<()> {
         let _one = self.setup.lock().unwrap_or_else(|e| e.into_inner());
-        if self.sets_up(m) {
-            self.setup_homebrew()?;
+        match m {
+            _ if !self.sets_up(m) => Ok(()),
+            Manager::Winget => self.register_app_installer(),
+            _ => self.setup_homebrew(),
         }
-        Ok(())
+    }
+
+    /// Register App Installer, which brings winget, when it isn't registered for this
+    /// account yet. Needs no admin rights.
+    fn register_app_installer(&self) -> Result<()> {
+        let script = format!(
+            "Add-AppxPackage -RegisterByFamilyName -MainPackage {APP_INSTALLER} -ErrorAction Stop"
+        );
+        self.shell
+            .run_ok(
+                "powershell",
+                &["-NoProfile", "-NonInteractive", "-Command", &script],
+            )
+            .map_err(|e| failed(format!("couldn't set up winget: {e}")))
+            .map(drop)
     }
 
     /// Download Homebrew's installer package, check that Gatekeeper accepts it (signed and
@@ -475,7 +500,7 @@ impl Applier for Packages {
             (_, Ok((Manager::Flatpak, _))) if !self.shell.has("flatpak") => format!(
                 "install {name} with Flatpak (sets up Flatpak first, asks for your password once)"
             ),
-            (_, Ok((m, _))) if self.sets_up(m) => {
+            (_, Ok((m @ (Manager::Brew | Manager::BrewCask), _))) if self.sets_up(m) => {
                 format!("install {name} with Homebrew (sets up Homebrew first, asks for your password once)")
             }
             (_, Ok((m, _))) => format!("install {name} with {}{}", m.label(), m.password_note()),

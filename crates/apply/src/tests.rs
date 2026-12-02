@@ -504,6 +504,20 @@ fn packages_pick_the_manager_for_each_os() {
 }
 
 #[test]
+fn windows_without_winget_registers_app_installer_first() {
+    let shell = Arc::new(FakeShell::default());
+    shell.missing.lock().unwrap().push("winget".into());
+    let vscode = item("app:vscode", Category::App, json!({}));
+    let p = Packages::new(Os::Windows, shell.clone(), catalog());
+    assert_eq!(p.check(&Action::Add, &vscode), Ok(()));
+    assert_eq!(p.capture(&vscode).unwrap(), json!({ "installed": false }));
+    p.apply(&vscode).unwrap();
+    let calls = shell.calls();
+    assert!(calls[0].starts_with("powershell -NoProfile -NonInteractive -Command Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe"));
+    assert!(calls[1].starts_with("winget install --id Microsoft.VisualStudioCode --exact"));
+}
+
+#[test]
 fn a_mac_without_homebrew_gets_it_set_up_first() {
     let shell = Arc::new(FakeShell::default());
     shell.missing.lock().unwrap().push("brew".into());
