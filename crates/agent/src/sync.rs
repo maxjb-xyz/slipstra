@@ -30,6 +30,9 @@ impl Drop for Runtime {
 
 /// Apply the effective profile for this computer through the engine (snapshots, Timeline).
 pub async fn apply(state: Arc<State>, mut items: Vec<Item>, source: &'static str) {
+    if state.draining() {
+        return;
+    }
     crate::clipboard::deliver(&state, &items);
     items.retain(|i| !crate::clipboard::not_for_engine(i) && !conflict::is_conflict(i));
     crate::files::prefetch(&state, &items).await;
@@ -183,6 +186,9 @@ pub async fn resolve(state: Arc<State>, id: &str, use_other: bool) -> Result<(),
 /// Make the running sync match the account: start it once this computer holds the vault,
 /// stop it when signed out or switched to another account.
 pub async fn reconcile(state: &Arc<State>) {
+    if state.draining() {
+        return;
+    }
     let account = state.account.state().ok().flatten();
     let mut slot = state.sync.lock().await;
     let ready = account

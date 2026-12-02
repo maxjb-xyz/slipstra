@@ -4,6 +4,7 @@ import { Clipboard } from "./pages/Clipboard";
 import { Developer } from "./pages/Developer";
 import { Devices } from "./pages/Devices";
 import { MySetup } from "./pages/MySetup";
+import { Settings } from "./pages/Settings";
 import { Timeline } from "./pages/Timeline";
 import type { ScanReport } from "./types";
 
@@ -99,7 +100,8 @@ export function App() {
         {page === "Timeline" && <Timeline />}
         {page === "Devices" && <Devices />}
         {page === "Clipboard" && <Clipboard />}
-        {!needsScan && !["Home", "Timeline", "Devices", "Clipboard"].includes(page) && (
+        {page === "Settings" && <Settings />}
+        {!needsScan && !["Home", "Timeline", "Devices", "Clipboard", "Settings"].includes(page) && (
           <section className="panel">
             <p className="muted">Coming with live sync.</p>
           </section>

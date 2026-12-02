@@ -94,6 +94,9 @@ pub enum Request {
     ClipboardDelete {
         ids: Vec<String>,
     },
+    /// Finish any change in progress, save sync state and stop taking changes, ahead of
+    /// being stopped for an update. Used by `slipstra-agent deploy`.
+    Shutdown,
     /// Changes two computers made at once, newest first.
     Conflicts,
     /// Settle a conflict on every computer: keep what won, or use the other version.

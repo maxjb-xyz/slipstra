@@ -95,7 +95,12 @@ pub fn definition_path() -> Result<PathBuf> {
 }
 
 pub fn install() -> Result<()> {
-    let exe = std::env::current_exe()?;
+    install_at(&std::env::current_exe()?)
+}
+
+/// Start `exe` at every login, and now.
+pub fn install_at(exe: &Path) -> Result<()> {
+    let exe = exe.to_path_buf();
     if cfg!(target_os = "macos") {
         let path = definition_path()?;
         std::fs::create_dir_all(path.parent().unwrap())?;
@@ -115,6 +120,21 @@ pub fn install() -> Result<()> {
         std::fs::write(&path, systemd_unit(&exe))?;
         run("systemctl", &["--user", "daemon-reload"])?;
         run("systemctl", &["--user", "enable", "--now", SYSTEMD_UNIT])
+    }
+}
+
+/// Stop the running agent without starting it again until the next `install_at`. Errors are
+/// ignored: the service may not be installed.
+pub fn stop() {
+    if cfg!(target_os = "macos") {
+        if let Ok(path) = definition_path() {
+            // Unloading stops it; KeepAlive would restart it after a plain kill.
+            let _ = run("launchctl", &["unload", &path.to_string_lossy()]);
+        }
+    } else if cfg!(windows) {
+        let _ = run("schtasks", &["/End", "/TN", WINDOWS_TASK]);
+    } else {
+        let _ = run("systemctl", &["--user", "stop", SYSTEMD_UNIT]);
     }
 }
 

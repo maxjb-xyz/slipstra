@@ -19,6 +19,7 @@ import {
   VerifyBody,
 } from "./auth";
 import { blobKey, MAX_BLOB_BYTES } from "./blobs";
+import { MANIFEST_KEY, releaseFileKey, withDownloadLinks } from "./updates";
 
 export { SyncHub } from "./sync-hub";
 
@@ -290,6 +291,30 @@ app.get("/v1/blobs/:kind/:id", async (c) => {
   const obj = await c.env.BLOBS.get(key);
   if (!obj) return error(c, 404, "no such blob, or it expired");
   return new Response(obj.body, { headers: { "Content-Type": "application/octet-stream" } });
+});
+
+/** The newest release, for the app's updater. No release yet: 204, which means "up to date". */
+app.get("/v1/updates/latest.json", async (c) => {
+  const obj = await c.env.BLOBS.get(MANIFEST_KEY);
+  if (!obj) return c.body(null, 204);
+  const manifest = await obj.json<Parameters<typeof withDownloadLinks>[0]>();
+  const origin = new URL(c.req.url).origin;
+  return c.json(withDownloadLinks(manifest, origin), 200, { "Cache-Control": "no-cache" });
+});
+
+/** A release file named in the manifest. */
+app.get("/v1/updates/files/:name", async (c) => {
+  const key = releaseFileKey(c.req.param("name"));
+  if (!key) return error(c, 400, "bad file name");
+  const obj = await c.env.BLOBS.get(key);
+  if (!obj) return error(c, 404, "no such release file");
+  return new Response(obj.body, {
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(obj.size),
+      "Cache-Control": "public, max-age=31536000, immutable",
+    },
+  });
 });
 
 /** Sync WebSocket for an approved device. The hub trusts the device id set here. */

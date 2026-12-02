@@ -152,3 +152,10 @@ export interface ClipboardState {
     };
   }[];
 }
+
+/** Slipstra's own version and update progress. */
+export type UpdateReport = { current: string } & (
+  | { state: "disabled" | "idle" | "checking" | "upToDate" }
+  | { state: "downloading" | "ready"; version: string }
+  | { state: "failed"; message: string }
+);

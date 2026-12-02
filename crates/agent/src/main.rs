@@ -2,6 +2,7 @@
 //! the desktop app and CLI use, and owns the apply engine and its Timeline.
 
 mod clipboard;
+mod deploy;
 mod files;
 mod service;
 mod sync;
@@ -32,6 +33,9 @@ enum Command {
     Install,
     /// Stop starting the agent at login.
     Uninstall,
+    /// Make this copy the running agent: stop the running one gracefully, copy this one to
+    /// the data folder and start it at login. The desktop app runs this after an update.
+    Deploy,
 }
 
 #[tokio::main]
@@ -48,6 +52,7 @@ async fn main() -> anyhow::Result<()> {
             println!("uninstalled");
             Ok(())
         }
+        Command::Deploy => deploy::run().await,
     }
 }
 
@@ -73,6 +78,7 @@ async fn run() -> anyhow::Result<()> {
         ctx,
         account,
         clip: clipboard::Handle::new(&data_dir),
+        draining: std::sync::atomic::AtomicBool::new(false),
     });
     clipboard::spawn(state.clone());
     // Start sync when signed in, and keep checking: a computer waiting for approval picks
@@ -150,6 +156,31 @@ pub struct State {
     pub ctx: DeviceContext,
     pub account: Account,
     pub clip: clipboard::Handle,
+    /// Set when the agent is about to be stopped for an update: no more changes.
+    pub draining: std::sync::atomic::AtomicBool,
+}
+
+impl State {
+    pub fn draining(&self) -> bool {
+        self.draining.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Stop taking changes, let the change in progress finish, save sync state and stop syncing.
+async fn drain(state: &Arc<State>) {
+    state
+        .draining
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    // Waits for an apply or undo in progress.
+    let s = state.clone();
+    let _ = tokio::task::spawn_blocking(move || drop(s.engine.lock())).await;
+    if let Some(rt) = state.sync.lock().await.take() {
+        let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+        if let Err(e) = r.save() {
+            warn!(error = %e, "couldn't save sync state before stopping");
+        }
+    }
+    info!("ready to stop for an update");
 }
 
 async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
@@ -222,7 +253,14 @@ where
 }
 
 async fn handle(req: Request, state: Arc<State>) -> Response {
+    if state.draining() && !matches!(req, Request::Ping | Request::Status | Request::Shutdown) {
+        return error("Slipstra is restarting to finish an update. Try again in a moment.");
+    }
     match req {
+        Request::Shutdown => {
+            drain(&state).await;
+            Response::Ok
+        }
         Request::Ping => Response::Pong {
             version: env!("CARGO_PKG_VERSION").into(),
         },
