@@ -28,7 +28,9 @@ impl Drop for Runtime {
 }
 
 /// Apply the effective profile for this computer through the engine (snapshots, Timeline).
-pub async fn apply(state: Arc<State>, items: Vec<Item>, source: &'static str) {
+pub async fn apply(state: Arc<State>, mut items: Vec<Item>, source: &'static str) {
+    crate::clipboard::deliver(&state, &items);
+    items.retain(|i| !crate::clipboard::not_for_engine(i));
     let joined = tokio::task::spawn_blocking(move || {
         let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
         engine.apply(&items, &state.ctx, source)

@@ -119,3 +119,12 @@ export interface ShareCandidate {
   detail?: string;
   synced: boolean;
 }
+
+export interface ClipboardState {
+  enabled: boolean;
+  available: boolean;
+  entries: {
+    id: string;
+    value: { text: string; from: string; fromName: string; at: number };
+  }[];
+}

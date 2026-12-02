@@ -26,7 +26,8 @@
         "file",
         "font",
         "wifi",
-        "game_save"
+        "game_save",
+        "clipboard"
       ]
     },
     "Scope": {

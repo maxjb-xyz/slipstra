@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
+import { Clipboard } from "./pages/Clipboard";
 import { Developer } from "./pages/Developer";
 import { Devices } from "./pages/Devices";
 import { MySetup } from "./pages/MySetup";
@@ -11,6 +12,7 @@ const NAV = [
   "My Setup",
   "Devices",
   "Timeline",
+  "Clipboard",
   "Updates",
   "Discover",
   "Developer",
@@ -96,7 +98,8 @@ export function App() {
         {page === "Developer" && report && <Developer report={report} />}
         {page === "Timeline" && <Timeline />}
         {page === "Devices" && <Devices />}
-        {!needsScan && !["Home", "Timeline", "Devices"].includes(page) && (
+        {page === "Clipboard" && <Clipboard />}
+        {!needsScan && !["Home", "Timeline", "Devices", "Clipboard"].includes(page) && (
           <section className="panel">
             <p className="muted">Coming with live sync.</p>
           </section>

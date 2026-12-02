@@ -86,6 +86,11 @@ enum Command {
         #[arg(required = true)]
         items: Vec<String>,
     },
+    /// Clipboard history shared between your computers.
+    Clipboard {
+        #[command(subcommand)]
+        action: Option<ClipAction>,
+    },
     /// Choose what on this computer to sync. With no arguments, lists what can be synced.
     Share {
         /// Item ids or names to start syncing, e.g. `app:vscode` or "uBlock Origin".
@@ -97,6 +102,20 @@ enum Command {
         #[arg(long)]
         stop: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum ClipAction {
+    /// Turn clipboard sync on for all your computers.
+    On,
+    /// Turn clipboard sync off for all your computers.
+    Off,
+    /// Put an entry back on this clipboard, by its number in the list.
+    Copy { number: usize },
+    /// Delete an entry everywhere, by its number in the list.
+    Delete { number: usize },
+    /// Delete the whole history everywhere.
+    Clear,
 }
 
 fn api_url(arg: Option<String>) -> String {
@@ -474,6 +493,69 @@ async fn run() -> anyhow::Result<()> {
             let n = items.len();
             agent(Request::Edit { items }).await?;
             println!("Saved {n} item(s). They're applied here and sent to your other computers.");
+        }
+        Command::Clipboard { action } => {
+            let Response::Clipboard {
+                enabled,
+                available,
+                entries,
+            } = agent(Request::Clipboard { limit: None }).await?
+            else {
+                bail!("unexpected answer from the agent");
+            };
+            let entries = entries.as_array().cloned().unwrap_or_default();
+            let pick = |n: usize| -> anyhow::Result<String> {
+                entries
+                    .get(n.wrapping_sub(1))
+                    .map(|e| s(e, "id").to_string())
+                    .with_context(|| format!("there's no entry {n}; run `slipstra clipboard`"))
+            };
+            match action {
+                None => {
+                    println!(
+                        "Clipboard sync is {}.{}",
+                        if enabled {
+                            "on"
+                        } else {
+                            "off. Turn it on with `slipstra clipboard on`"
+                        },
+                        if available {
+                            ""
+                        } else {
+                            " This computer's clipboard isn't available."
+                        }
+                    );
+                    for (n, e) in entries.iter().enumerate() {
+                        let v = &e["value"];
+                        let text: String = s(v, "text").chars().take(70).collect();
+                        let text = text.replace('\n', " ");
+                        println!("{:>3}. {text}  ({})", n + 1, s(v, "fromName"));
+                    }
+                }
+                Some(ClipAction::On | ClipAction::Off) => {
+                    let on = matches!(action, Some(ClipAction::On));
+                    agent(Request::ClipboardSync { enabled: on }).await?;
+                    println!(
+                        "Clipboard sync is {} on all your computers.",
+                        if on { "on" } else { "off" }
+                    );
+                }
+                Some(ClipAction::Copy { number }) => {
+                    agent(Request::ClipboardCopy { id: pick(number)? }).await?;
+                    println!("Copied.");
+                }
+                Some(ClipAction::Delete { number }) => {
+                    agent(Request::ClipboardDelete {
+                        ids: vec![pick(number)?],
+                    })
+                    .await?;
+                    println!("Deleted on all your computers.");
+                }
+                Some(ClipAction::Clear) => {
+                    agent(Request::ClipboardDelete { ids: vec![] }).await?;
+                    println!("Clipboard history cleared on all your computers.");
+                }
+            }
         }
         Command::Skip { items } => {
             let n = items.len();
