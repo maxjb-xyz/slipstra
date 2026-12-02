@@ -90,3 +90,25 @@ export interface DeviceSummary {
   thisDevice: boolean;
   createdAt: number;
 }
+
+/** A synced item, as the agent stores it. */
+export interface SyncItem {
+  id: string;
+  category: string;
+  scope:
+    | { layer: "everywhere" }
+    | { layer: "os"; os: string }
+    | { layer: "device"; deviceId: string };
+  version: string;
+  deleted?: boolean;
+  value: Record<string, unknown>;
+}
+
+/** Something on this computer that can be synced. */
+export interface ShareCandidate {
+  item: SyncItem;
+  label: string;
+  group: "Apps" | "Extensions" | "Look";
+  detail?: string;
+  synced: boolean;
+}

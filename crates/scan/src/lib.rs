@@ -5,6 +5,7 @@ pub mod browsers;
 pub mod dev;
 pub mod fonts;
 pub mod look;
+pub mod share;
 pub mod steam;
 mod vdf;
 

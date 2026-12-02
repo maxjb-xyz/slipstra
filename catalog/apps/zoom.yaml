@@ -1,5 +1,6 @@
 id: zoom
 name: Zoom
+aliases: ["Zoom Workplace", "zoom.us"]
 packages:
   winget: Zoom.Zoom
   brew_cask: zoom

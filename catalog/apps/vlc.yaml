@@ -1,5 +1,6 @@
 id: vlc
 name: VLC media player
+aliases: ["VLC"]
 packages:
   winget: VideoLAN.VLC
   brew_cask: vlc

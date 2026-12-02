@@ -75,6 +75,17 @@ enum Command {
     /// Change synced items from a file (a profile or a list of items). They're applied here
     /// and on your other computers.
     Edit { file: PathBuf },
+    /// Choose what on this computer to sync. With no arguments, lists what can be synced.
+    Share {
+        /// Item ids or names to start syncing, e.g. `app:vscode` or "uBlock Origin".
+        items: Vec<String>,
+        /// Start syncing everything listed.
+        #[arg(long, conflicts_with = "stop")]
+        all: bool,
+        /// Stop syncing these items instead (nothing is uninstalled).
+        #[arg(long)]
+        stop: bool,
+    },
 }
 
 fn api_url(arg: Option<String>) -> String {
@@ -143,6 +154,38 @@ async fn agent(req: Request) -> anyhow::Result<Response> {
             slipstra_ipc::endpoint().display()
         ),
     }
+}
+
+fn print_candidates(candidates: &[Value]) {
+    if candidates.is_empty() {
+        println!("Nothing on this computer that Slipstra can sync yet.");
+        return;
+    }
+    let mut group = "";
+    for c in candidates {
+        if s(c, "group") != group {
+            group = s(c, "group");
+            println!("{group}");
+        }
+        let mark = if c["synced"].as_bool() == Some(true) {
+            "x"
+        } else {
+            " "
+        };
+        let detail = match s(c, "detail") {
+            "" => String::new(),
+            d => format!(" ({d})"),
+        };
+        println!(
+            "  [{mark}] {}{detail}  {}",
+            s(c, "label"),
+            s(&c["item"], "id")
+        );
+    }
+    println!(
+        "\nStart syncing with `slipstra share <id>` or `slipstra share --all`. \
+         Stop with `slipstra share --stop <id>`."
+    );
 }
 
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -404,6 +447,44 @@ async fn run() -> anyhow::Result<()> {
             let n = items.len();
             agent(Request::Edit { items }).await?;
             println!("Saved {n} item(s). They're applied here and sent to your other computers.");
+        }
+        Command::Share { items, all, stop } => {
+            let Response::Share { candidates } = agent(Request::Share).await? else {
+                bail!("unexpected answer from the agent");
+            };
+            let candidates = candidates.as_array().cloned().unwrap_or_default();
+            if items.is_empty() && !all {
+                print_candidates(&candidates);
+                return Ok(());
+            }
+            let wanted = |c: &Value| {
+                let id = s(&c["item"], "id");
+                all || items.iter().any(|w| {
+                    w == id
+                        || id.rsplit(':').next() == Some(w.as_str())
+                        || w.eq_ignore_ascii_case(s(c, "label"))
+                })
+            };
+            let mut edits = Vec::new();
+            for c in candidates.iter().filter(|c| wanted(c)) {
+                let synced = c["synced"].as_bool().unwrap_or(false);
+                if synced == stop {
+                    let mut item: Item = serde_json::from_value(c["item"].clone())?;
+                    item.deleted = stop;
+                    edits.push(item);
+                }
+            }
+            if edits.is_empty() {
+                println!("Nothing to change. Run `slipstra share` to see what can be synced.");
+                return Ok(());
+            }
+            let n = edits.len();
+            agent(Request::Edit { items: edits }).await?;
+            if stop {
+                println!("Stopped syncing {n} item(s). Nothing was uninstalled.");
+            } else {
+                println!("Syncing {n} more item(s) to your other computers.");
+            }
         }
         Command::Signout => {
             agent(Request::SignOut).await?;

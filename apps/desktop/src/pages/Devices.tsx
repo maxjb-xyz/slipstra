@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import type { AccountState, DeviceSummary } from "../types";
+import type { AccountState, DeviceSummary, ShareCandidate } from "../types";
 
 /** Sign in, wait for or give approval, and manage the computers on the account. */
 export function Devices() {
@@ -50,6 +50,7 @@ export function Devices() {
       {!recovery && account?.status === "approved" && (
         <DeviceList account={account} onSignedOut={load} />
       )}
+      {!recovery && account?.status === "approved" && account.hasVault && <WhatToSync />}
     </>
   );
 }
@@ -269,6 +270,122 @@ function DeviceList({ account, onSignedOut }: { account: AccountState; onSignedO
       <button type="button" className="btn-secondary" onClick={() => run("sign_out")}>
         Sign out of this computer
       </button>
+    </section>
+  );
+}
+
+/** Pick what from this computer goes to the others. Unticking stops syncing; nothing is
+ * uninstalled. */
+function WhatToSync() {
+  const [candidates, setCandidates] = useState<ShareCandidate[] | null>(null);
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    invoke<ShareCandidate[]>("share_candidates").then(
+      (c) => {
+        setCandidates(c);
+        setTicked(new Set(c.filter((x) => x.synced).map((x) => x.item.id)));
+      },
+      (e) => setError(String(e)),
+    );
+  }, []);
+
+  useEffect(load, [load]);
+
+  if (!candidates) {
+    return (
+      <section className="panel">
+        <h2>What to sync</h2>
+        <p className="muted">{error ?? "Looking at this computer…"}</p>
+      </section>
+    );
+  }
+
+  const add = candidates.filter((c) => !c.synced && ticked.has(c.item.id));
+  const stop = candidates.filter((c) => c.synced && !ticked.has(c.item.id));
+  const toggle = (id: string) => {
+    const next = new Set(ticked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setTicked(next);
+    setSaved(null);
+  };
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      if (add.length) await invoke("set_synced", { items: add.map((c) => c.item), synced: true });
+      if (stop.length)
+        await invoke("set_synced", { items: stop.map((c) => c.item), synced: false });
+      setSaved(
+        `Saved. ${add.length} started and ${stop.length} stopped syncing. Your other computers pick this up in a few seconds.`,
+      );
+      load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const groups = ["Look", "Apps", "Extensions"] as const;
+  return (
+    <section className="panel">
+      <h2>What to sync</h2>
+      <p className="muted">
+        Ticked items go to your other computers. Apps go to computers on the same system; look and
+        Chrome extensions go everywhere. Unticking stops syncing and never uninstalls.
+      </p>
+      {candidates.length === 0 && (
+        <p className="muted">Nothing on this computer that Slipstra can sync yet.</p>
+      )}
+      {groups.map((g) => {
+        const rows = candidates.filter((c) => c.group === g);
+        if (!rows.length) return null;
+        return (
+          <div key={g}>
+            <h3>{g}</h3>
+            <ul className="list share">
+              {rows.map((c) => (
+                <li key={c.item.id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={ticked.has(c.item.id)}
+                      onChange={() => toggle(c.item.id)}
+                    />{" "}
+                    {c.label}
+                    {c.detail && <span className="muted"> · {c.detail}</span>}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+      {error && <p className="error">{error}</p>}
+      {saved && <p className="muted">{saved}</p>}
+      <div className="row">
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={save}
+          disabled={busy || (!add.length && !stop.length)}
+        >
+          {busy ? "Saving…" : "Save"}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => setTicked(new Set(candidates.map((c) => c.item.id)))}
+        >
+          Tick all
+        </button>
+      </div>
     </section>
   );
 }

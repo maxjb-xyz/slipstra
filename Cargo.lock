@@ -3547,6 +3547,7 @@ dependencies = [
  "serde_json",
  "slipstra-account",
  "slipstra-apply",
+ "slipstra-catalog",
  "slipstra-core",
  "slipstra-ipc",
  "slipstra-scan",
@@ -3607,6 +3608,7 @@ version = "0.0.1"
 dependencies = [
  "serde",
  "serde_json",
+ "slipstra-core",
  "slipstra-ipc",
  "slipstra-scan",
  "tauri",
@@ -3632,6 +3634,7 @@ version = "0.0.1"
 dependencies = [
  "serde",
  "serde_json",
+ "slipstra-catalog",
  "slipstra-core",
  "tempfile",
  "winreg 0.55.0",

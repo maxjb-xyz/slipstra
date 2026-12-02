@@ -1,5 +1,6 @@
 id: gimp
 name: GIMP
+aliases: ["GNU Image Manipulation Program"]
 packages:
   winget: GIMP.GIMP
   brew_cask: gimp

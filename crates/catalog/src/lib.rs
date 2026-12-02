@@ -27,6 +27,9 @@ impl Packages {
 pub struct CatalogApp {
     pub id: String,
     pub name: String,
+    /// Other names the app shows up as in installed-app lists.
+    #[serde(default)]
+    pub aliases: Vec<String>,
     pub packages: Packages,
 }
 
@@ -65,6 +68,53 @@ pub fn load(dir: &Path) -> Result<BTreeMap<String, CatalogApp>, CatalogError> {
 }
 
 include!(concat!(env!("OUT_DIR"), "/builtin.rs"));
+
+/// Lowercase letters and digits only, after dropping parenthesized parts and version-like
+/// words: "Python 3.12.1 (64-bit)" and "python" both become "python".
+pub fn normalize(name: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0u32;
+    let mut cleaned = String::new();
+    for c in name.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => cleaned.push(c),
+            _ => {}
+        }
+    }
+    for word in cleaned.split_whitespace() {
+        let versionish = word.chars().any(|c| c.is_ascii_digit())
+            && word
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | 'x' | 'v'));
+        if versionish || word.eq_ignore_ascii_case("x64") || word.eq_ignore_ascii_case("x86") {
+            continue;
+        }
+        out.extend(
+            word.chars()
+                .filter(char::is_ascii_alphanumeric)
+                .map(|c| c.to_ascii_lowercase()),
+        );
+    }
+    out
+}
+
+/// Find the catalog app for a name from an installed-app list.
+pub fn find_by_name<'a>(
+    catalog: &'a BTreeMap<String, CatalogApp>,
+    installed_name: &str,
+) -> Option<&'a CatalogApp> {
+    let wanted = normalize(installed_name);
+    if wanted.is_empty() {
+        return None;
+    }
+    catalog.values().find(|app| {
+        std::iter::once(&app.name)
+            .chain(&app.aliases)
+            .any(|n| normalize(n) == wanted)
+    })
+}
 
 /// The catalog built into this binary from `catalog/apps` at compile time.
 pub fn builtin() -> BTreeMap<String, CatalogApp> {
@@ -120,6 +170,21 @@ mod tests {
             catalog["vscode"].packages.winget.as_deref(),
             Some("Microsoft.VisualStudioCode")
         );
+    }
+
+    #[test]
+    fn matches_installed_names() {
+        let c = builtin();
+        let id = |n: &str| find_by_name(&c, n).map(|a| a.id.as_str());
+        assert_eq!(id("Visual Studio Code"), Some("vscode"));
+        assert_eq!(id("Code"), Some("vscode"));
+        assert_eq!(id("Python 3.12.1 (64-bit)"), Some("python"));
+        assert_eq!(id("PowerShell 7-x64"), Some("powershell"));
+        assert_eq!(id("Google Chrome"), Some("google-chrome"));
+        assert_eq!(id("zoom.us"), Some("zoom"));
+        assert_eq!(id("Python Launcher"), None);
+        assert_eq!(id("Some Random App"), None);
+        assert_eq!(id(""), None);
     }
 
     #[test]

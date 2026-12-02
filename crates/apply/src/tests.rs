@@ -387,3 +387,79 @@ fn device_id_is_stable() {
     let a = crate::paths::device_id(&f.data).unwrap();
     assert_eq!(a, crate::paths::device_id(&f.data).unwrap());
 }
+
+const UBLOCK: &str = "cjpalhdlnbpafiamejdnhcphjbkeiagm";
+
+fn ublock() -> Item {
+    item(
+        &format!("extension:chrome:{UBLOCK}"),
+        Category::Extension,
+        json!({ "browser": "chrome", "name": "uBlock Origin" }),
+    )
+}
+
+#[test]
+fn chrome_extension_on_mac_applies_and_undoes_through_the_engine() {
+    use crate::appliers::extension::{mac_entry, ChromeExtensions};
+    let f = fixture();
+    let shell: Arc<dyn Shell> = Arc::new(FakeShell::default());
+    let e = engine(
+        &f,
+        vec![Box::new(ChromeExtensions::new(
+            Os::Macos,
+            shell,
+            Some(f.home.clone()),
+        ))],
+    );
+    let file = f.home.join(format!(
+        "Library/Application Support/Google/Chrome/External Extensions/{UBLOCK}.json"
+    ));
+    let plan = e.plan(&[ublock()], &ctx()).unwrap();
+    assert_eq!(plan[0].skip, None);
+    assert!(plan[0].description.contains("uBlock Origin"));
+
+    let entry = e.apply(&[ublock()], &ctx(), "test").unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), mac_entry());
+
+    // Removing it from the profile leaves it installed.
+    e.apply(&[], &ctx(), "test").unwrap();
+    assert!(file.exists());
+
+    e.undo(&entry.id).unwrap_err(); // a later change depends on it
+    let newest = e.timeline().list().unwrap()[0].id.clone();
+    e.undo(&newest).unwrap();
+    e.undo(&entry.id).unwrap();
+    assert!(!file.exists());
+}
+
+#[test]
+fn chrome_extension_on_windows_and_linux() {
+    use crate::appliers::extension::ChromeExtensions;
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        &format!(r"reg query HKCU\Software\Google\Chrome\Extensions\{UBLOCK}"),
+        false,
+        "",
+    );
+    let a = ChromeExtensions::new(Os::Windows, shell.clone(), None);
+    let before = a.capture(&ublock()).unwrap();
+    assert_eq!(before, json!({ "present": false }));
+    a.apply(&ublock()).unwrap();
+    a.restore(&ublock(), &before).unwrap();
+    let calls = shell.calls();
+    assert!(calls[1].starts_with(&format!(
+        r"reg add HKCU\Software\Google\Chrome\Extensions\{UBLOCK} /v update_url /t REG_SZ"
+    )));
+    assert_eq!(
+        calls[2],
+        format!(r"reg delete HKCU\Software\Google\Chrome\Extensions\{UBLOCK} /f")
+    );
+
+    let a = ChromeExtensions::new(Os::Linux, Arc::new(FakeShell::default()), None);
+    assert!(a
+        .check(&Action::Add, &ublock())
+        .unwrap_err()
+        .contains("admin"));
+    let bad = item("extension:chrome:nope", Category::Extension, json!({}));
+    assert!(a.check(&Action::Add, &bad).is_err());
+}
