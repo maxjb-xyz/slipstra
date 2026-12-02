@@ -394,6 +394,13 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             }
             ok(sync::edit(&state, items).await)
         }
+        Request::SyncFromHere { mut items } => {
+            for i in items.iter_mut().filter(|i| i.deleted) {
+                i.value.clear();
+                i.children = None;
+            }
+            ok(sync::sync_from_here(&state, items).await)
+        }
         Request::Updates => {
             let os = state.ctx.os;
             match tokio::task::spawn_blocking(move || {

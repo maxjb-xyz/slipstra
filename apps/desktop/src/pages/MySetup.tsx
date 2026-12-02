@@ -1,55 +1,38 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { CircleCheck, Search, SearchX } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import type { Shared } from "../App";
 import type { ShareCandidate, SyncItem } from "../types";
-import { Card, Crumbs, Empty, Icon, Status, Tile, Toggle, TopBar } from "../ui";
+import { AppIcon, Card, Crumbs, Empty, Icon, Status, Tag, Toggle, TopBar } from "../ui";
 import { itemName } from "./Devices";
 
 type Group = ShareCandidate["group"];
 
-const TABS: { name: string; groups: Group[]; icon: string; hint: string }[] = [
-  { name: "Apps", groups: ["Apps"], icon: "setup", hint: "installed" },
-  { name: "Settings", groups: ["Settings"], icon: "settings", hint: "found" },
-  { name: "Extensions", groups: ["Extensions"], icon: "globe", hint: "in Chrome" },
-  { name: "Look", groups: ["Look"], icon: "setup", hint: "" },
-  {
-    name: "Files",
-    groups: ["App settings", "Dotfiles", "Bookmarks", "Fonts"],
-    icon: "folder",
-    hint: "files",
-  },
-  { name: "Games", groups: ["Games", "Game saves"], icon: "game", hint: "games" },
-  {
-    name: "Developer",
-    groups: ["Developer tools", "SSH keys"],
-    icon: "terminal",
-    hint: "tools",
-  },
+const TABS: { name: string; groups: Group[] }[] = [
+  { name: "Apps", groups: ["Apps"] },
+  { name: "Settings", groups: ["Settings"] },
+  { name: "Extensions", groups: ["Extensions", "Bookmarks"] },
+  { name: "Look", groups: ["Look"] },
+  { name: "Files", groups: ["App settings", "Dotfiles", "Fonts"] },
+  { name: "Games", groups: ["Games", "Game saves"] },
+  { name: "Developer", groups: ["Developer tools", "SSH keys"] },
 ];
+
+/** The tab for synced items this computer keeps as they are. */
+const EXCEPTIONS = "Exceptions";
 
 /** What this computer has that can sync, with a switch for each. */
 export function MySetup({ shared }: { shared: Shared }) {
   const [candidates, setCandidates] = useState<ShareCandidate[] | null>(null);
   const [tab, setTab] = useState("Apps");
   const [filter, setFilter] = useState("");
-  const [menu, setMenu] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
     invoke<ShareCandidate[]>("share_candidates").then(setCandidates, (e) => setError(String(e)));
   }, []);
   useEffect(load, [load]);
-
-  useEffect(() => {
-    if (!menu) return;
-    const close = (e: MouseEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenu(false);
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [menu]);
 
   async function set(items: ShareCandidate[], on: boolean) {
     setBusy(items.length === 1 ? (items[0]?.item.id ?? null) : "all");
@@ -75,94 +58,87 @@ export function MySetup({ shared }: { shared: Shared }) {
     return all.filter((c) => t?.groups.includes(c.group));
   };
   const q = filter.trim().toLowerCase();
-  const rows = (tab === "This computer" ? [] : inTab(tab)).filter(
+  const rows = (tab === EXCEPTIONS ? [] : inTab(tab)).filter(
     (c) => !q || c.label.toLowerCase().includes(q) || c.detail?.toLowerCase().includes(q),
   );
   const notSynced = rows.filter((c) => !c.synced && !c.sensitive);
 
+  const hasDetail = rows.some((c) => c.detail);
+  const syncedHere = rows.filter((c) => c.synced).length;
+
   return (
     <>
       <TopBar title={<Crumbs parts={["My Setup", tab]} />}>
-        <label className="search">
-          <Icon name="search" size={14} />
-          <input
-            placeholder={`Filter ${tab.toLowerCase()}`}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-        </label>
-        <div className="menu-wrap" ref={menuRef}>
-          <button type="button" className="btn-primary" onClick={() => setMenu(!menu)}>
-            <Icon name="plus" size={14} />
-            Add to sync
-            <Icon name="chevron" size={13} />
-          </button>
-          {menu && (
-            <div className="menu" role="menu">
-              <div className="menu-label">ADD TO SYNC</div>
-              {TABS.filter((t) => t.name !== "Apps").map((t) => {
-                const n = inTab(t.name).length;
-                return (
-                  <button
-                    key={t.name}
-                    type="button"
-                    role="menuitem"
-                    className="menu-item"
-                    onClick={() => {
-                      setTab(t.name);
-                      setMenu(false);
-                    }}
-                  >
-                    <Icon name={t.icon} size={15} />
-                    {t.name === "Files" ? "Files and app settings" : t.name}
-                    <span className="hint">
-                      {n ? `${n}${t.hint ? ` ${t.hint}` : ""}` : "None found"}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        {tab !== EXCEPTIONS && (
+          <>
+            <label className="search">
+              <Icon icon={Search} size={14} />
+              <input
+                placeholder={`Filter ${tab.toLowerCase()}`}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={busy !== null || notSynced.length === 0}
+              onClick={() => set(notSynced, true)}
+              title={
+                notSynced.length ? undefined : `Every one of these ${tab.toLowerCase()} is synced`
+              }
+            >
+              <Icon icon={CircleCheck} size={14} />
+              {notSynced.length ? `Sync all ${notSynced.length}` : "All synced"}
+            </button>
+          </>
+        )}
       </TopBar>
       <nav className="tabs" aria-label="Kinds">
-        {[...TABS.map((t) => t.name), "This computer"].map((name) => {
-          const n = name === "This computer" ? undefined : inTab(name).length;
-          const on =
-            name === "This computer" ? undefined : inTab(name).filter((c) => c.synced).length;
+        {[...TABS.map((t) => t.name), EXCEPTIONS].map((name) => {
+          const n = name === EXCEPTIONS ? undefined : inTab(name).length;
           return (
             <button
               key={name}
               type="button"
               className={tab === name ? "tab active" : "tab"}
-              onClick={() => setTab(name)}
+              onClick={() => {
+                setTab(name);
+                setFilter("");
+              }}
             >
               {name}
-              {n !== undefined && <span className="count">{n ? `${on}/${n}` : "–"}</span>}
+              {n !== undefined && <span className="count">{candidates === null ? "" : n}</span>}
             </button>
           );
         })}
       </nav>
       <div className="page">
         {error && <div className="banner danger">{error}</div>}
-        {tab === "This computer" ? (
+        {tab === EXCEPTIONS ? (
           <OnThisComputer shared={shared} />
         ) : (
           <Card>
             {candidates === null ? (
-              <Empty>Looking at this computer…</Empty>
-            ) : rows.length === 0 ? (
               <Empty>
-                {q ? "Nothing matches." : `No ${tab.toLowerCase()} found on this computer.`}
+                <span className="hint-line center">
+                  <span className="spinner" />
+                  Looking at this computer…
+                </span>
+              </Empty>
+            ) : rows.length === 0 ? (
+              <Empty icon={SearchX} title={q ? "Nothing matches" : `No ${tab.toLowerCase()} found`}>
+                {q
+                  ? `Nothing in ${tab.toLowerCase()} matches "${filter}".`
+                  : "Slipstra didn't find any on this computer it knows how to sync yet."}
               </Empty>
             ) : (
               <table className="t">
                 <thead>
                   <tr>
                     <th>Name</th>
-                    <th>Details</th>
+                    {hasDetail && <th>Details</th>}
                     <th>Goes to</th>
-                    <th>Status</th>
                     <th className="right shrink">Sync</th>
                   </tr>
                 </thead>
@@ -171,21 +147,17 @@ export function MySetup({ shared }: { shared: Shared }) {
                     <tr key={c.item.id}>
                       <td>
                         <span className="name-cell">
-                          <Tile name={c.label} icon={tileIcon(c.group)} />
+                          <AppIcon
+                            id={c.item.id.startsWith("app:") ? c.item.id : undefined}
+                            name={c.label}
+                            kind={iconKind(c.group)}
+                          />
                           {c.label}
+                          {c.sensitive && !c.synced && <Tag>Turn on one by one</Tag>}
                         </span>
                       </td>
-                      <td className="mono">{c.detail ?? kindLabel(c.group)}</td>
-                      <td className="muted-cell">{scopeText(c.item)}</td>
-                      <td>
-                        {c.synced ? (
-                          <Status tone="ok">Synced</Status>
-                        ) : (
-                          <Status tone="idle">
-                            {c.sensitive ? "Off, pick one by one" : "Off"}
-                          </Status>
-                        )}
-                      </td>
+                      {hasDetail && <td className="muted-cell">{c.detail ?? ""}</td>}
+                      <td className="muted-cell">{c.synced ? scopeText(c.item) : "Only here"}</td>
                       <td className="right">
                         <Toggle
                           on={c.synced}
@@ -202,19 +174,9 @@ export function MySetup({ shared }: { shared: Shared }) {
             {rows.length > 0 && (
               <div className="card-foot">
                 <span>
-                  {rows.filter((c) => c.synced).length} of {rows.length} synced. Turning one off
-                  stops syncing; nothing is uninstalled.
+                  {syncedHere} of {rows.length} synced. Turning one off stops syncing it. Nothing is
+                  uninstalled or removed.
                 </span>
-                {notSynced.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn-secondary btn-small"
-                    disabled={busy !== null}
-                    onClick={() => set(notSynced, true)}
-                  >
-                    Sync all {notSynced.length}
-                  </button>
-                )}
               </div>
             )}
           </Card>
@@ -224,18 +186,15 @@ export function MySetup({ shared }: { shared: Shared }) {
   );
 }
 
-function tileIcon(group: Group): string | undefined {
-  if (group === "Apps" || group === "Extensions" || group === "Games") return undefined;
-  if (group === "Settings" || group === "Look") return "settings";
-  if (group === "Game saves") return "game";
-  if (group === "Fonts") return "font";
-  if (group === "SSH keys") return "key";
-  if (group === "Developer tools") return "terminal";
-  return "folder";
-}
-
-function kindLabel(group: Group): string {
-  return group === "Apps" ? "App" : group.replace(/s$/, "");
+function iconKind(group: Group) {
+  if (group === "Apps" || group === "Developer tools") return "app" as const;
+  if (group === "Extensions") return "extension" as const;
+  if (group === "Games" || group === "Game saves") return "game" as const;
+  if (group === "Settings") return "setting" as const;
+  if (group === "Look") return "look" as const;
+  if (group === "Fonts") return "font" as const;
+  if (group === "SSH keys") return "key" as const;
+  return "file" as const;
 }
 
 function scopeText(item: SyncItem): string {
@@ -245,6 +204,31 @@ function scopeText(item: SyncItem): string {
   return "All computers";
 }
 
+const CATEGORY_KIND: Record<
+  string,
+  "app" | "extension" | "game" | "setting" | "look" | "file" | "font" | "dev"
+> = {
+  app: "app",
+  extension: "extension",
+  game_save: "game",
+  setting: "setting",
+  look: "look",
+  font: "font",
+  dev: "dev",
+};
+
+const CATEGORY_NAME: Record<string, string> = {
+  app: "App",
+  extension: "Extension",
+  game_save: "Game save",
+  setting: "Setting",
+  look: "Look",
+  font: "Font",
+  dev: "Developer",
+  file: "File",
+  app_config: "App setting",
+};
+
 /** Synced items, with "keep this computer as it is" for each. */
 function OnThisComputer({ shared }: { shared: Shared }) {
   const [error, setError] = useState<string | null>(null);
@@ -252,7 +236,12 @@ function OnThisComputer({ shared }: { shared: Shared }) {
   if (!data)
     return (
       <Card>
-        <Empty>Loading…</Empty>
+        <Empty>
+          <span className="hint-line center">
+            <span className="spinner" />
+            Loading…
+          </span>
+        </Empty>
       </Card>
     );
   const mine = (i: SyncItem) =>
@@ -277,9 +266,13 @@ function OnThisComputer({ shared }: { shared: Shared }) {
   }
 
   return (
-    <Card title="Changes from your other computers" count={ids.length}>
+    <Card title="Synced items on this computer" count={ids.length}>
+      <div className="card-note">
+        Turn one off to keep this computer as it is for that item. Your other computers still sync
+        it.
+      </div>
       {ids.length === 0 ? (
-        <Empty>Nothing is synced yet.</Empty>
+        <Empty title="Nothing is synced yet">Turn things on in the other tabs.</Empty>
       ) : (
         <table className="t">
           <thead>
@@ -296,8 +289,17 @@ function OnThisComputer({ shared }: { shared: Shared }) {
               const kept = data.items.some((i) => i.id === id && mine(i));
               return (
                 <tr key={id}>
-                  <td className="strong">{itemName(item)}</td>
-                  <td className="muted-cell">{item.category.replace("_", " ")}</td>
+                  <td>
+                    <span className="name-cell">
+                      <AppIcon
+                        id={item.id.startsWith("app:") ? item.id : undefined}
+                        name={itemName(item)}
+                        kind={CATEGORY_KIND[item.category] ?? "file"}
+                      />
+                      {itemName(item)}
+                    </span>
+                  </td>
+                  <td className="muted-cell">{CATEGORY_NAME[item.category] ?? item.category}</td>
                   <td>
                     {kept ? (
                       <Status tone="idle">Kept as it is here</Status>

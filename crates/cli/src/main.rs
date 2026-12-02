@@ -896,7 +896,7 @@ async fn run() -> anyhow::Result<()> {
                 return Ok(());
             }
             let n = edits.len();
-            agent(Request::Edit { items: edits }).await?;
+            agent(Request::SyncFromHere { items: edits }).await?;
             if stop {
                 println!("Stopped syncing {n} item(s). Nothing was uninstalled.");
             } else {

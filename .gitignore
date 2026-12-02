@@ -10,3 +10,4 @@ apps/desktop/src-tauri/gen/
 
 # The agent copied in for release builds (see .github/workflows/release.yml).
 apps/desktop/src-tauri/binaries/
+apps/desktop/screenshots/

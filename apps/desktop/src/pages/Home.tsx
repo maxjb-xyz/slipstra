@@ -1,21 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ArrowRight, ArrowRightLeft, History, Plus, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { canSync, type Page, type Shared, syncedIds } from "../App";
-import { sentence } from "../text";
+import { type Page, type Shared, syncedIds } from "../App";
 import type { TimelineEntry } from "../types";
-import { Card, Empty, Icon, Stat, Status, Tag, TopBar, when } from "../ui";
-import { Conflicts, DeviceTable } from "./Devices";
-import { entryTitle, SOURCE_LABEL } from "./Timeline";
+import { Card, Empty, Icon, Stat, Tag, TopBar, when } from "../ui";
+import { Conflicts, DeviceTable, PendingApprovals } from "./Devices";
+import { entryDetails, entryTitle, Source } from "./Timeline";
 
 /** Where things stand: sync, computers, recent changes, and anything that needs the person. */
 export function Home({
   go,
   shared,
-  moving,
+  moveHere,
 }: {
   go: (p: Page) => void;
   shared: Shared;
-  moving: boolean;
+  moveHere: boolean;
 }) {
   const [entries, setEntries] = useState<TimelineEntry[]>([]);
   const [busy, setBusy] = useState(false);
@@ -45,26 +45,23 @@ export function Home({
     }
   }
 
-  const signedIn = canSync(shared.account);
   const status = shared.sync?.status;
-  const approved = shared.devices.filter((d) => d.status === "approved").length;
-  const waiting = shared.devices.filter((d) => d.status === "pending").length;
+  const approved = shared.devices.filter((d) => d.status === "approved");
   const synced = syncedIds(shared.sync);
   const kinds = new Set(
     (shared.sync?.items ?? []).filter((i) => synced.has(i.id)).map((i) => i.category),
   );
   const latest = entries.find((e) => e.kind === "applied");
 
-  const syncValue = !signedIn
-    ? "Not signed in"
-    : !status
-      ? "Connecting"
-      : status.lastError
-        ? "Offline"
-        : status.pending
-          ? "Syncing"
-          : "Up to date";
-  const syncTone = !signedIn || status?.lastError ? "off" : status?.pending ? "warn" : "ok";
+  const syncValue = !status
+    ? "Connecting"
+    : status.lastError
+      ? "Offline"
+      : status.pending
+        ? "Syncing"
+        : "Up to date";
+  const syncTone = !status || status.lastError ? "off" : status.pending ? "warn" : "ok";
+  const updates = shared.updates;
 
   return (
     <>
@@ -74,42 +71,35 @@ export function Home({
           className="btn-secondary"
           disabled={!undoable || busy}
           onClick={undo}
-          title={undoable ? entryTitle(undoable) : "Nothing to undo"}
+          title={undoable ? `Undo: ${entryTitle(undoable)}` : "Nothing to undo"}
         >
-          <Icon name="undo" size={14} />
+          <Icon icon={Undo2} size={14} />
           Undo last change
         </button>
-        {signedIn ? (
-          <button type="button" className="btn-primary" onClick={() => go("My Setup")}>
-            <Icon name="plus" size={14} />
-            Add to sync
-          </button>
-        ) : (
-          <button type="button" className="btn-primary" onClick={() => go("Devices")}>
-            Sign in
-          </button>
-        )}
+        <button type="button" className="btn-primary" onClick={() => go("Move")}>
+          <Icon icon={ArrowRightLeft} size={14} />
+          Move to new computer
+        </button>
       </TopBar>
       <div className="page">
-        {moving && (
+        {moveHere && (
           <div className="banner">
-            <span>Your setup from your other computers is ready to come over to this one.</span>
+            <span className="banner-icon">
+              <Icon icon={ArrowRightLeft} size={16} />
+            </span>
+            <div className="banner-text">
+              <div className="strong">Your setup is ready to come over</div>
+              <div className="muted">
+                Review what your other computers bring to this one. Nothing changes until you start.
+              </div>
+            </div>
             <button type="button" className="btn-primary" onClick={() => go("Move")}>
               Review and start
+              <Icon icon={ArrowRight} size={14} />
             </button>
           </div>
         )}
-        {waiting > 0 && (
-          <div className="banner">
-            <span>
-              {waiting === 1 ? "A computer is" : `${waiting} computers are`} waiting for you to
-              approve {waiting === 1 ? "it" : "them"}.
-            </span>
-            <button type="button" className="btn-secondary" onClick={() => go("Devices")}>
-              Review
-            </button>
-          </div>
-        )}
+        <PendingApprovals shared={shared} />
         {error && <div className="banner danger">{error}</div>}
         <div className="stats">
           <Stat
@@ -117,75 +107,87 @@ export function Home({
             dot={syncTone}
             value={syncValue}
             sub={
-              signedIn
-                ? `${approved} of ${shared.devices.length} computers`
-                : "Sign in to keep computers in sync"
+              status?.lastError
+                ? "Changes are kept and sent when you're back online"
+                : `${approved.length} ${approved.length === 1 ? "device" : "devices"} in sync`
             }
+            onClick={() => go("Devices")}
           />
           <Stat
             label="Last change"
             value={latest ? when(latest.atMillis) : "None yet"}
-            sub={latest ? entryTitle(latest) : "Changes Slipstra makes show here"}
+            sub={latest ? entryDetails(latest) : "Changes Slipstra makes show here"}
+            onClick={() => go("Timeline")}
           />
           <Stat
             label="Items synced"
-            value={signedIn ? synced.size : "–"}
-            sub={signedIn ? kindSummary(kinds) : "Apps, settings, extensions, look"}
+            value={synced.size}
+            sub={kindSummary(kinds)}
+            onClick={() => go("My Setup")}
           />
           <Stat
             label="Updates available"
-            value={shared.updates === null ? "…" : shared.updates.length}
-            sub="Version noted before each install"
+            value={updates === null ? "…" : updates.length}
+            sub={
+              updates?.length
+                ? updates
+                    .slice(0, 3)
+                    .map((u) => u.name)
+                    .join(", ")
+                : "Your apps are up to date"
+            }
+            onClick={() => go("Updates")}
           />
         </div>
-        {signedIn && (
-          <Card
-            title="Devices"
-            count={shared.devices.length}
-            actions={
-              <button
-                type="button"
-                className="btn-secondary btn-small"
-                onClick={() => go("Devices")}
-              >
-                <Icon name="plus" size={13} />
-                Add device
-              </button>
-            }
-          >
-            <DeviceTable devices={shared.devices} shared={shared} />
-          </Card>
-        )}
-        {signedIn && <Conflicts />}
+        <Card
+          title="Devices"
+          count={approved.length}
+          actions={
+            <button type="button" className="btn-secondary btn-small" onClick={() => go("Move")}>
+              <Icon icon={Plus} size={13} />
+              Add device
+            </button>
+          }
+        >
+          <DeviceTable devices={approved} shared={shared} />
+        </Card>
+        <Conflicts />
         <Card
           title="Recent activity"
           actions={
             <button type="button" className="btn-link" onClick={() => go("Timeline")}>
               View timeline
+              <Icon icon={ArrowRight} size={13} />
             </button>
           }
         >
           {entries.length === 0 ? (
-            <Empty>
-              Nothing yet. Every change Slipstra makes here shows up, and can be undone.
+            <Empty icon={History} title="Nothing yet">
+              Every change Slipstra makes here shows up, and can be undone.
             </Empty>
           ) : (
-            <table className="t">
+            <table className="t fixed">
+              <colgroup>
+                <col style={{ width: 170 }} />
+                <col style={{ width: 200 }} />
+                <col />
+                <col style={{ width: 140 }} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th style={{ width: "20%" }}>Time</th>
-                  <th style={{ width: "22%" }}>Event</th>
+                  <th>Time</th>
+                  <th>Event</th>
                   <th>Details</th>
-                  <th className="right">Source</th>
+                  <th className="right">From</th>
                 </tr>
               </thead>
               <tbody>
-                {entries.slice(0, 7).map((e) => (
+                {entries.slice(0, 6).map((e) => (
                   <tr key={e.id}>
-                    <td className="muted-cell">{when(e.atMillis)}</td>
-                    <td className="strong">{entryTitle(e)}</td>
-                    <td>
-                      {details(e)}
+                    <td className="muted-cell nowrap">{when(e.atMillis)}</td>
+                    <td className="strong ellipsis">{entryTitle(e)}</td>
+                    <td className="ellipsis">
+                      {entryDetails(e)}
                       {e.undoneBy && (
                         <>
                           {" "}
@@ -194,11 +196,7 @@ export function Home({
                       )}
                     </td>
                     <td className="right">
-                      {e.kind === "rolled_back" ? (
-                        <Status tone="off">Put back</Status>
-                      ) : (
-                        sentence(SOURCE_LABEL[e.source] ?? e.source)
-                      )}
+                      <Source source={e.source} />
                     </td>
                   </tr>
                 ))}
@@ -225,16 +223,7 @@ const KIND_NAMES: Record<string, string> = {
 
 function kindSummary(kinds: Set<string>): string {
   const names = [...kinds].map((k) => KIND_NAMES[k]).filter(Boolean);
-  if (!names.length) return "Nothing yet";
+  if (!names.length) return "Nothing yet. Pick what to sync in My Setup";
   const s = names.slice(0, 4).join(", ");
   return `${s[0]?.toUpperCase()}${s.slice(1)}`;
-}
-
-/** The steps that did something, in a line. */
-function details(e: TimelineEntry): string {
-  const done = e.steps.filter((s) => s.outcome.status !== "skipped");
-  if (e.error) return e.error;
-  if (!done.length) return "Nothing could happen on this computer";
-  const first = sentence(done[0]?.description ?? "");
-  return done.length === 1 ? first : `${first} and ${done.length - 1} more`;
 }

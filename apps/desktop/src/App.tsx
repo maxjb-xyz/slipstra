@@ -1,15 +1,27 @@
 import { invoke } from "@tauri-apps/api/core";
+import {
+  ArrowRightLeft,
+  Clipboard as ClipboardIcon,
+  Download,
+  History,
+  House,
+  type LucideIcon,
+  MonitorSmartphone,
+  Settings as SettingsIcon,
+  SlidersHorizontal,
+} from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Clipboard } from "./pages/Clipboard";
-import { Computers, SignInFirst } from "./pages/Devices";
+import { Devices } from "./pages/Devices";
 import { Home } from "./pages/Home";
-import { Move, useMove } from "./pages/Move";
+import { Move, MoveGuide, useMove } from "./pages/Move";
 import { MySetup } from "./pages/MySetup";
 import { Settings } from "./pages/Settings";
 import { Timeline } from "./pages/Timeline";
 import { Updates } from "./pages/Updates";
+import { Welcome } from "./pages/Welcome";
 import type { AccountState, AppUpdate, DeviceSummary, SyncedItems } from "./types";
-import { Icon } from "./ui";
+import { AppIconsProvider, Icon, isMac, Logo } from "./ui";
 
 export type Page =
   | "Overview"
@@ -21,15 +33,18 @@ export type Page =
   | "Updates"
   | "Settings";
 
-const NAV: { page: Page; icon: string }[] = [
-  { page: "Overview", icon: "home" },
-  { page: "Move", icon: "move" },
-  { page: "My Setup", icon: "setup" },
-  { page: "Devices", icon: "devices" },
-  { page: "Timeline", icon: "clock" },
-  { page: "Clipboard", icon: "clipboard" },
-  { page: "Updates", icon: "download" },
+const NAV: { page: Page; icon: LucideIcon }[] = [
+  { page: "Overview", icon: House },
+  { page: "Move", icon: ArrowRightLeft },
+  { page: "My Setup", icon: SlidersHorizontal },
+  { page: "Devices", icon: MonitorSmartphone },
+  { page: "Timeline", icon: History },
+  { page: "Clipboard", icon: ClipboardIcon },
+  { page: "Updates", icon: Download },
 ];
+
+/** Pages that need this computer signed in and approved; they show the welcome until then. */
+const NEEDS_ACCOUNT: Page[] = ["Overview", "Move", "My Setup", "Devices", "Clipboard"];
 
 /** What several pages show: the account, the computers, the synced items and app updates. */
 export interface Shared {
@@ -96,19 +111,37 @@ function useShared(): Shared {
 }
 
 export function App() {
+  useEffect(() => {
+    document.documentElement.classList.toggle("mac", isMac());
+  }, []);
+  return (
+    <AppIconsProvider>
+      <Shell />
+    </AppIconsProvider>
+  );
+}
+
+function Shell() {
   const [page, setPage] = useState<Page>("Overview");
   const shared = useShared();
   const move = useMove();
-  const moving = move.overview?.stage === "review" || !!move.overview?.progress.running;
+  // This computer is new and its Move is waiting for the person, or running.
+  const moveHere = move.overview?.stage === "review" || !!move.overview?.progress.running;
   const signedIn = canSync(shared.account);
+  const waiting = shared.devices.filter((d) => d.status === "pending").length;
 
   const counts: Partial<Record<Page, number>> = {
     "My Setup": signedIn ? syncedIds(shared.sync).size : undefined,
-    Devices: signedIn ? shared.devices.length : undefined,
+    Devices: signedIn ? shared.devices.filter((d) => d.status === "approved").length : undefined,
     Updates: shared.updates?.length || undefined,
   };
+  const dots: Partial<Record<Page, string>> = {
+    Move: moveHere ? "Ready to bring your setup here" : undefined,
+    Devices: waiting ? "A computer is waiting for approval" : undefined,
+  };
 
-  if (page === "Move" && move.overview) {
+  // The Move on a new computer takes the whole window, like an installer.
+  if (page === "Move" && moveHere && move.overview) {
     return (
       <Move overview={move.overview} onChange={move.reload} onClose={() => setPage("Overview")} />
     );
@@ -117,11 +150,12 @@ export function App() {
   return (
     <div className="shell">
       <nav className="sidebar" aria-label="Main">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true" />
+        <div className="sidebar-chrome" data-tauri-drag-region />
+        <div className="brand" data-tauri-drag-region>
+          <Logo size={22} />
           Slipstra
         </div>
-        {NAV.filter((n) => n.page !== "Move" || moving).map((n) => (
+        {NAV.map((n) => (
           <NavItem
             key={n.page}
             icon={n.icon}
@@ -129,26 +163,31 @@ export function App() {
             onClick={() => setPage(n.page)}
           >
             {n.page}
-            {n.page === "Move" && <span className="nav-dot" title="Waiting for you" />}
-            {counts[n.page] !== undefined && <span className="nav-count">{counts[n.page]}</span>}
+            {dots[n.page] ? (
+              <span className="nav-dot" title={dots[n.page]} />
+            ) : (
+              counts[n.page] !== undefined && <span className="nav-count">{counts[n.page]}</span>
+            )}
           </NavItem>
         ))}
-        <div className="nav-spacer" />
-        <NavItem icon="settings" active={page === "Settings"} onClick={() => setPage("Settings")}>
+        <div className="nav-spacer" data-tauri-drag-region />
+        <NavItem
+          icon={SettingsIcon}
+          active={page === "Settings"}
+          onClick={() => setPage("Settings")}
+        >
           Settings
         </NavItem>
-        <AccountFooter shared={shared} onClick={() => setPage("Devices")} />
+        <AccountFooter shared={shared} onClick={() => setPage("Settings")} />
       </nav>
       <div className="main">
         {!shared.agentRunning && (
-          <div className="page" style={{ flex: "none", paddingBottom: 0 }}>
-            <div className="banner danger">
-              Slipstra's background service isn't running, so nothing syncs right now. Restart
-              Slipstra to start it again.
-            </div>
+          <div className="agent-down">
+            Slipstra's background service isn't running, so nothing syncs right now. Quit and open
+            Slipstra again to restart it.
           </div>
         )}
-        <Route page={page} go={setPage} shared={shared} moving={moving} />
+        <Route page={page} go={setPage} shared={shared} moveHere={moveHere} />
       </div>
     </div>
   );
@@ -158,30 +197,30 @@ function Route({
   page,
   go,
   shared,
-  moving,
+  moveHere,
 }: {
   page: Page;
   go: (p: Page) => void;
   shared: Shared;
-  moving: boolean;
+  moveHere: boolean;
 }) {
-  const gate = (node: ReactNode, title: string) =>
-    shared.account === undefined ? null : canSync(shared.account) ? (
-      node
-    ) : (
-      <SignInFirst title={title} onSignIn={() => go("Devices")} />
-    );
+  if (shared.account === undefined) return null;
+  if (NEEDS_ACCOUNT.includes(page) && !canSync(shared.account)) {
+    return <Welcome title={page} shared={shared} />;
+  }
   switch (page) {
     case "Overview":
-      return <Home go={go} shared={shared} moving={moving} />;
+      return <Home go={go} shared={shared} moveHere={moveHere} />;
+    case "Move":
+      return <MoveGuide shared={shared} go={go} />;
     case "My Setup":
-      return gate(<MySetup shared={shared} />, "My Setup");
+      return <MySetup shared={shared} />;
     case "Devices":
-      return <Computers shared={shared} />;
+      return <Devices shared={shared} go={go} />;
     case "Timeline":
       return <Timeline />;
     case "Clipboard":
-      return gate(<Clipboard />, "Clipboard");
+      return <Clipboard />;
     case "Updates":
       return <Updates shared={shared} />;
     case "Settings":
@@ -197,7 +236,7 @@ function NavItem({
   onClick,
   children,
 }: {
-  icon: string;
+  icon: LucideIcon;
   active: boolean;
   onClick: () => void;
   children: ReactNode;
@@ -209,7 +248,7 @@ function NavItem({
       aria-current={active ? "page" : undefined}
       onClick={onClick}
     >
-      <Icon name={icon} />
+      <Icon icon={icon} />
       {children}
     </button>
   );
@@ -226,7 +265,7 @@ function AccountFooter({ shared, onClick }: { shared: Shared; onClick: () => voi
         ? "Personal · Free"
         : "Finishing sign-in";
   return (
-    <button type="button" className="account nav-item" onClick={onClick}>
+    <button type="button" className="account" onClick={onClick}>
       <span className="avatar">{(a?.email[0] ?? "?").toUpperCase()}</span>
       <span style={{ minWidth: 0 }}>
         <div className="account-name">{name}</div>

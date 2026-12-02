@@ -65,6 +65,12 @@ pub enum Request {
     Edit {
         items: Vec<Item>,
     },
+    /// Start or stop syncing things found on this computer. They're already here, so they're
+    /// stamped and pushed to the other computers but nothing is applied here and the Timeline
+    /// gets no entry for them.
+    SyncFromHere {
+        items: Vec<Item>,
+    },
     /// Sync connection state and the synced profile.
     SyncStatus,
     /// What on this computer can be synced, each marked if it's synced already.

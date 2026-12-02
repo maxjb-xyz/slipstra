@@ -38,11 +38,22 @@ pub async fn edit_with(
     settles: bool,
     unseen: Option<Item>,
 ) -> Result<(), String> {
+    edit_inner(state, items, settles, unseen, false).await
+}
+
+async fn edit_inner(
+    state: &Arc<State>,
+    items: Vec<Item>,
+    settles: bool,
+    unseen: Option<Item>,
+    from_here: bool,
+) -> Result<(), String> {
     let items = crate::files::externalize(state, items).await?;
     let guard = state.sync.lock().await;
     let Some(rt) = guard.as_ref() else {
         return Err("sign in and approve this computer to sync".into());
     };
+    let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
     let all = {
         let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
         let refs: Vec<_> = items
@@ -69,8 +80,21 @@ pub async fn edit_with(
     };
     rt.wake.notify_one();
     drop(guard);
+    if from_here {
+        let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
+        engine
+            .adopt(&all, &state.ctx, &ids)
+            .map_err(|e| e.to_string())?;
+    }
     apply(state.clone(), all, "desktop").await;
     Ok(())
+}
+
+/// The person started or stopped syncing things found on this computer: they're here
+/// already, so they're sent to the other computers without being applied here again (which
+/// would, say, try to reinstall an app with a package manager this computer doesn't have).
+pub async fn sync_from_here(state: &Arc<State>, items: Vec<Item>) -> Result<(), String> {
+    edit_inner(state, items, true, None, true).await
 }
 
 /// Edits the person made: they settle any conflict on the same items.
