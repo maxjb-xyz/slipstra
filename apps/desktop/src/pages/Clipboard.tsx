@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import { Check, ClipboardList, Copy, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ClipboardState } from "../types";
-import { Card, Empty, Toggle, TopBar, when } from "../ui";
+import { Card, Empty, Icon, Toggle, TopBar, when } from "../ui";
 
 /** Clipboard history shared between the person's computers. */
 export function Clipboard() {
@@ -45,36 +46,48 @@ export function Clipboard() {
             className="btn-secondary"
             onClick={() => run("clipboard_delete", { ids: [] })}
           >
-            Clear on all computers
+            <Icon icon={Trash2} size={14} />
+            Clear history
           </button>
         )}
       </TopBar>
       <div className="page">
         {error && <div className="banner danger">{error}</div>}
-        <Card
-          title="Clipboard sync"
-          actions={
-            state && (
+        <Card>
+          <div className="setting-row">
+            <div>
+              <div className="strong">Share my clipboard between my computers</div>
+              <div className="muted">
+                Copy on one computer, paste on the others. The last 100 copies from the past 7 days
+                are kept, encrypted. Passwords copied from a password manager are never kept.
+                {state &&
+                  !state.available &&
+                  " This computer's clipboard isn't available to Slipstra."}
+              </div>
+            </div>
+            {state && (
               <Toggle
                 on={state.enabled}
-                label="Sync my clipboard between my computers"
+                label="Share my clipboard between my computers"
                 onChange={(on) => run("clipboard_sync", { enabled: on })}
               />
-            )
-          }
-        >
-          <div className="card-body muted">
-            When it's on, text and pictures you copy on one computer can be pasted on the others,
-            and the last 100 copies from the past 7 days are kept here, encrypted. Copies a password
-            manager marks as private are never kept.
-            {state && !state.available && " This computer's clipboard isn't available to Slipstra."}
+            )}
           </div>
         </Card>
         <Card title="History" count={state?.entries.length}>
           {!state ? (
-            <Empty>Loading…</Empty>
+            <Empty>
+              <span className="hint-line center">
+                <span className="spinner" />
+                Loading…
+              </span>
+            </Empty>
           ) : state.entries.length === 0 ? (
-            <Empty>Nothing copied yet.</Empty>
+            <Empty icon={ClipboardList} title="Nothing copied yet">
+              {state.enabled
+                ? "Copy something on any of your computers and it shows up here."
+                : "Turn on clipboard sharing above to keep a history here."}
+            </Empty>
           ) : (
             <table className="t">
               <thead>
@@ -82,7 +95,7 @@ export function Clipboard() {
                   <th>Copied</th>
                   <th>From</th>
                   <th>When</th>
-                  <th className="right" />
+                  <th className="shrink" />
                 </tr>
               </thead>
               <tbody>
@@ -95,23 +108,26 @@ export function Clipboard() {
                         <span className="clip-text">{e.value.text}</span>
                       )}
                     </td>
-                    <td className="muted-cell">{e.value.fromName}</td>
-                    <td className="muted-cell">{when(e.value.at)}</td>
+                    <td className="muted-cell nowrap">{e.value.fromName}</td>
+                    <td className="muted-cell nowrap">{when(e.value.at)}</td>
                     <td className="right">
-                      <span className="row" style={{ justifyContent: "flex-end" }}>
+                      <span className="row nowrap" style={{ justifyContent: "flex-end" }}>
                         <button
                           type="button"
                           className="btn-secondary btn-small"
                           onClick={() => run("clipboard_copy", { id: e.id })}
                         >
+                          <Icon icon={copied === e.id ? Check : Copy} size={13} />
                           {copied === e.id ? "Copied" : "Copy"}
                         </button>
                         <button
                           type="button"
-                          className="btn-secondary btn-small"
+                          className="btn-ghost btn-small"
+                          aria-label="Delete"
+                          title="Delete"
                           onClick={() => run("clipboard_delete", { ids: [e.id] })}
                         >
-                          Delete
+                          <Icon icon={Trash2} size={14} />
                         </button>
                       </span>
                     </td>

@@ -139,6 +139,27 @@ impl Engine {
         }
     }
 
+    /// Record items that describe what's on this computer already (the person just chose to
+    /// sync them from here) as applied, without running steps or adding a Timeline entry.
+    /// Each id takes its effective version in `desired`; an id that isn't effective here any
+    /// more drops out of the applied state and the computer is left as it is.
+    pub fn adopt(&self, desired: &[Item], ctx: &DeviceContext, ids: &[String]) -> Result<()> {
+        let want = effective(desired, ctx);
+        let mut applied: BTreeMap<String, Item> = self
+            .timeline
+            .applied()?
+            .into_iter()
+            .map(|i| (i.id.clone(), i))
+            .collect();
+        for id in ids {
+            match want.iter().find(|i| i.id == *id) {
+                Some(i) => applied.insert(id.clone(), (*i).clone()),
+                None => applied.remove(id),
+            };
+        }
+        self.timeline.set_applied(applied.into_values().collect())
+    }
+
     /// Dry run: what `apply` would do, without changing anything.
     pub fn plan(&self, desired: &[Item], ctx: &DeviceContext) -> Result<Vec<PlannedStep>> {
         Ok(self

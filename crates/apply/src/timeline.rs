@@ -178,6 +178,11 @@ impl Timeline {
         write_json(&self.dir.join("applied.json"), &applied_after)
     }
 
+    /// Replace the applied state without a Timeline entry.
+    pub(crate) fn set_applied(&self, applied: Vec<Item>) -> Result<()> {
+        write_json(&self.dir.join("applied.json"), &applied)
+    }
+
     pub(crate) fn record_undo(
         &self,
         entry: &Entry,

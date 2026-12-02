@@ -247,6 +247,37 @@ fn skipped_steps_stay_pending() {
 }
 
 #[test]
+fn adopted_items_need_no_steps_and_leave_no_entry() {
+    let f = fixture();
+    let e = engine(&f, vec![]);
+    // Synced from this computer: the file is here already and must not be rewritten.
+    std::fs::write(f.home.join(".zshrc"), "mine").unwrap();
+    let mut desired = vec![
+        file_item("dev:zshrc", "~/.zshrc", "mine"),
+        item("app:firefox", Category::App, json!({ "name": "Firefox" })),
+    ];
+    e.adopt(
+        &desired,
+        &ctx(),
+        &["dev:zshrc".into(), "app:firefox".into()],
+    )
+    .unwrap();
+    assert!(e.plan(&desired, &ctx()).unwrap().is_empty());
+    assert!(e.timeline().list().unwrap().is_empty());
+    assert_eq!(e.timeline().applied().unwrap().len(), 2);
+
+    // Stopping sync from here drops it from the applied state without removing anything.
+    desired[1].deleted = true;
+    e.adopt(&desired, &ctx(), &["app:firefox".into()]).unwrap();
+    assert!(e.plan(&desired, &ctx()).unwrap().is_empty());
+    assert_eq!(e.timeline().applied().unwrap().len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(f.home.join(".zshrc")).unwrap(),
+        "mine"
+    );
+}
+
+#[test]
 fn file_paths_cannot_leave_home() {
     let a = FileApplier::new(Some(PathBuf::from("/home/u")));
     assert_eq!(

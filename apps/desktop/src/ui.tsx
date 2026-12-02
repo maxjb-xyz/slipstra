@@ -1,152 +1,189 @@
-// Small building blocks shared by the pages: icons, the page top bar, tables, stat cells,
-// toggles, status dots and app tiles.
-import type { ReactNode } from "react";
+// Small building blocks shared by the pages: the logo, app and OS icons, the page top bar,
+// cards, stat cells, toggles and status dots. Every interface icon comes from Lucide.
+import { invoke } from "@tauri-apps/api/core";
+import {
+  AppWindow,
+  ChevronRight,
+  FileText,
+  Gamepad2,
+  KeyRound,
+  type LucideIcon,
+  Palette,
+  Puzzle,
+  Settings2,
+  SquareTerminal,
+  Type,
+} from "lucide-react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import type { SimpleIcon } from "simple-icons";
+import { BRANDS, NAMED_BRANDS, OS_BRANDS } from "./brands";
 
-const PATHS: Record<string, ReactNode> = {
-  home: (
-    <>
-      <path d="M3 10.5 12 3l9 7.5" />
-      <path d="M5 9.5V20h5v-6h4v6h5V9.5" />
-    </>
-  ),
-  setup: (
-    <>
-      <rect x="3" y="4" width="18" height="12" rx="2" />
-      <path d="M8 20h8M12 16v4" />
-    </>
-  ),
-  devices: (
-    <>
-      <rect x="2" y="5" width="14" height="10" rx="1.5" />
-      <rect x="17" y="8" width="5" height="11" rx="1" />
-      <path d="M5 19h9" />
-    </>
-  ),
-  clock: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7v5l3 2" />
-    </>
-  ),
-  download: (
-    <>
-      <path d="M12 4v11M7 10l5 5 5-5" />
-      <path d="M4 20h16" />
-    </>
-  ),
-  clipboard: (
-    <>
-      <rect x="5" y="4" width="14" height="17" rx="2" />
-      <path d="M9 4h6v3H9z" />
-    </>
-  ),
-  move: (
-    <>
-      <path d="M4 12h13M13 7l5 5-5 5" />
-      <path d="M20 5v14" />
-    </>
-  ),
-  settings: (
-    <>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1" />
-    </>
-  ),
-  undo: (
-    <>
-      <path d="M9 14 4 9l5-5" />
-      <path d="M4 9h10a6 6 0 0 1 0 12h-3" />
-    </>
-  ),
-  plus: <path d="M12 5v14M5 12h14" />,
-  search: (
-    <>
-      <circle cx="11" cy="11" r="7" />
-      <path d="m20 20-4-4" />
-    </>
-  ),
-  chevron: <path d="m6 9 6 6 6-6" />,
-  right: <path d="m9 6 6 6-6 6" />,
-  check: <path d="m5 12 5 5 9-10" />,
-  folder: (
-    <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" />
-  ),
-  terminal: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="m7 9 3 3-3 3M12 15h5" />
-    </>
-  ),
-  game: (
-    <>
-      <rect x="2" y="7" width="20" height="11" rx="4" />
-      <path d="M7 11v4M5 13h4M16 12h.01M18 14h.01" />
-    </>
-  ),
-  font: <path d="M5 20 12 4l7 16M8 14h8" />,
-  key: (
-    <>
-      <circle cx="8" cy="15" r="4" />
-      <path d="m11 12 9-9M17 6l3 3" />
-    </>
-  ),
-  apple: (
-    <>
-      <path d="M12 7c1-2 3-3 4-3 0 2-1 3-4 3z" />
-      <path d="M12 8c-2-1-6-1-7 3s1 9 4 9c1 0 2-1 3-1s2 1 3 1c2 0 4-3 5-6-2-1-3-3-2-5-1-1-3-2-6-1z" />
-    </>
-  ),
-  windows: (
-    <>
-      <path d="M3 5.5 10.5 4.5v7H3zM12 4.3 21 3v8.5h-9zM3 12.5h7.5v7L3 18.5zM12 12.5h9V21l-9-1.3z" />
-    </>
-  ),
-  linux: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="m7 9 3 3-3 3M12 15h5" />
-    </>
-  ),
-  globe: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" />
-    </>
-  ),
-};
+/** A Lucide icon at the interface's size and stroke. */
+export function Icon({ icon: I, size = 16 }: { icon: LucideIcon; size?: number }) {
+  return <I className="icon" size={size} strokeWidth={1.75} aria-hidden="true" />;
+}
 
-export function Icon({ name, size = 16 }: { name: string; size?: number }) {
+/** Slipstra's app icon: the mark on its dark tile. */
+export function Logo({ size = 22 }: { size?: number }) {
   return (
     <svg
-      className="icon"
+      className="logo"
       width={size}
       height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
+      viewBox="0 0 880 880"
+      role="img"
+      aria-label="Slipstra"
     >
-      {PATHS[name] ?? null}
+      <rect width="880" height="880" rx="196" fill="#000" />
+      <rect
+        x="0.5"
+        y="0.5"
+        width="879"
+        height="879"
+        rx="196"
+        fill="none"
+        stroke="rgba(255,255,255,0.22)"
+        strokeWidth="16"
+      />
+      <rect x="188" y="258" width="440" height="120" rx="60" fill="#2563eb" />
+      <rect x="252" y="502" width="440" height="120" rx="60" fill="#fff" />
     </svg>
   );
 }
 
-export function osIcon(os: string): string {
-  return os === "macos" ? "apple" : os === "windows" ? "windows" : "linux";
+/** Whether the app runs on macOS, where the window draws the traffic lights over the page. */
+export function isMac(): boolean {
+  return /Macintosh|Mac OS X/.test(navigator.userAgent);
+}
+
+// ---- App icons --------------------------------------------------------------------------
+
+/** Icons of apps installed here, read from the system once per launch. */
+const IconsContext = createContext<Record<string, string>>({});
+
+export function AppIconsProvider({ children }: { children: ReactNode }) {
+  const [icons, setIcons] = useState<Record<string, string>>({});
+  useEffect(() => {
+    invoke<Record<string, string>>("app_icons").then(
+      (i) => setIcons(i ?? {}),
+      () => {},
+    );
+  }, []);
+  return <IconsContext.Provider value={icons}>{children}</IconsContext.Provider>;
+}
+
+const KIND_ICON: Record<string, LucideIcon> = {
+  app: AppWindow,
+  extension: Puzzle,
+  game: Gamepad2,
+  setting: Settings2,
+  look: Palette,
+  file: FileText,
+  font: Type,
+  key: KeyRound,
+  dev: SquareTerminal,
+};
+
+function luminance(hex: string): number {
+  const n = Number.parseInt(hex, 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+
+function Brand({ icon, size }: { icon: SimpleIcon; size: number }) {
+  // Near-black brands sit on a dark tile with a white mark, so they don't vanish.
+  const dark = luminance(icon.hex) < 0.16;
+  const light = luminance(icon.hex) > 0.85;
+  return (
+    <span
+      className="app-icon brand"
+      style={{
+        width: size,
+        height: size,
+        background: dark ? "#1f1f1f" : `#${icon.hex}`,
+      }}
+    >
+      <svg viewBox="0 0 24 24" width={size * 0.58} height={size * 0.58} aria-hidden="true">
+        <path d={icon.path} fill={light ? "#000" : "#fff"} />
+      </svg>
+    </span>
+  );
+}
+
+/**
+ * An app's icon: the real one from this computer when it's installed, the catalog's brand
+ * mark when it isn't, or a neutral tile with the icon for its kind.
+ */
+export function AppIcon({
+  id,
+  name,
+  kind = "app",
+  size = 24,
+}: {
+  /** Catalog id, like "vscode" (an item id "app:vscode" works too). */
+  id?: string;
+  name: string;
+  kind?: keyof typeof KIND_ICON;
+  size?: number;
+}) {
+  const icons = useContext(IconsContext);
+  const key = id?.replace(/^app:/, "");
+  const real = key ? icons[key] : undefined;
+  if (real) {
+    return (
+      <img
+        className="app-icon real"
+        src={real}
+        width={size}
+        height={size}
+        alt=""
+        draggable={false}
+      />
+    );
+  }
+  const brand = (key && BRANDS[key]) || NAMED_BRANDS[name.toLowerCase()];
+  if (brand) return <Brand icon={brand} size={size} />;
+  const I = KIND_ICON[kind] ?? AppWindow;
+  return (
+    <span className="app-icon neutral" style={{ width: size, height: size }}>
+      <I size={Math.round(size * 0.6)} strokeWidth={1.75} aria-hidden="true" />
+    </span>
+  );
+}
+
+/** The operating system's mark. Windows' four panes are drawn here; it isn't in Simple Icons. */
+export function OsLogo({ os, size = 15 }: { os: string; size?: number }) {
+  const brand = OS_BRANDS[os as keyof typeof OS_BRANDS];
+  return (
+    <svg className="os-logo" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+      {brand ? (
+        <path d={brand.path} fill="currentColor" />
+      ) : (
+        <path
+          fill="currentColor"
+          d="M1.5 3.6 10 2.4v8.8H1.5zm9.6-1.4L22.5.6v10.6H11.1zM1.5 12.3H10v8.8l-8.5-1.2zm9.6 0h11.4v10.6l-11.4-1.6z"
+        />
+      )}
+    </svg>
+  );
 }
 
 export function osName(os: string): string {
   return { macos: "macOS", windows: "Windows", linux: "Linux" }[os] ?? os;
 }
 
-/** The bar at the top of a page: a title or breadcrumb on the left, actions on the right. */
+// ---- Layout -----------------------------------------------------------------------------
+
+/**
+ * The bar at the top of a page: a title or breadcrumb on the left, actions on the right. It
+ * also drags the window, since the window has no title bar of its own on macOS.
+ */
 export function TopBar({ title, children }: { title: ReactNode; children?: ReactNode }) {
   return (
-    <header className="topbar">
-      <div className="topbar-title">{title}</div>
+    <header className="topbar" data-tauri-drag-region>
+      <div className="topbar-title" data-tauri-drag-region>
+        {title}
+      </div>
       <div className="topbar-actions">{children}</div>
     </header>
   );
@@ -154,10 +191,10 @@ export function TopBar({ title, children }: { title: ReactNode; children?: React
 
 export function Crumbs({ parts }: { parts: string[] }) {
   return (
-    <span className="crumbs">
+    <span className="crumbs" data-tauri-drag-region>
       {parts.map((p, i) => (
         <span key={p} className={i === parts.length - 1 ? "crumb current" : "crumb"}>
-          {i > 0 && <Icon name="right" size={12} />}
+          {i > 0 && <Icon icon={ChevronRight} size={13} />}
           {p}
         </span>
       ))}
@@ -200,21 +237,30 @@ export function Stat({
   value,
   sub,
   dot,
+  onClick,
 }: {
   label: string;
   value: ReactNode;
   sub?: ReactNode;
   dot?: "ok" | "warn" | "off";
+  onClick?: () => void;
 }) {
-  return (
-    <div className="stat">
+  const body = (
+    <>
       <div className="stat-label">{label}</div>
       <div className="stat-value">
         {dot && <Dot tone={dot} />}
         {value}
       </div>
       {sub && <div className="stat-sub">{sub}</div>}
-    </div>
+    </>
+  );
+  return onClick ? (
+    <button type="button" className="stat clickable" onClick={onClick}>
+      {body}
+    </button>
+  ) : (
+    <div className="stat">{body}</div>
   );
 }
 
@@ -263,39 +309,30 @@ export function Toggle({
   );
 }
 
-const TILE_COLORS = [
-  "#7c3aed",
-  "#e5484d",
-  "#2f80ed",
-  "#1db954",
-  "#6e56cf",
-  "#2563eb",
-  "#e5484d",
-  "#4a154b",
-  "#1d63ed",
-  "#f97316",
-  "#3a3a3a",
-  "#0f766e",
-];
+export function Tag({ children, tone }: { children: ReactNode; tone?: "accent" }) {
+  return <span className={tone ? `tag ${tone}` : "tag"}>{children}</span>;
+}
 
-/** A letter tile standing in for an app's icon. */
-export function Tile({ name, icon }: { name: string; icon?: string }) {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const letter = name.replace(/^[^A-Za-z0-9]+/, "")[0]?.toUpperCase() ?? "?";
+export function Empty({
+  icon,
+  title,
+  children,
+}: {
+  icon?: LucideIcon;
+  title?: string;
+  children?: ReactNode;
+}) {
   return (
-    <span className="tile" style={{ background: TILE_COLORS[h % TILE_COLORS.length] }}>
-      {icon ? <Icon name={icon} size={13} /> : letter}
-    </span>
+    <div className="empty">
+      {icon && (
+        <span className="empty-icon">
+          <Icon icon={icon} size={18} />
+        </span>
+      )}
+      {title && <div className="empty-title">{title}</div>}
+      {children && <div className="empty-text">{children}</div>}
+    </div>
   );
-}
-
-export function Tag({ children }: { children: ReactNode }) {
-  return <span className="tag">{children}</span>;
-}
-
-export function Empty({ children }: { children: ReactNode }) {
-  return <div className="empty">{children}</div>;
 }
 
 /** "3:38 AM", "Yesterday, 11:05 PM" or "Nov 29, 6:12 PM". */
@@ -306,4 +343,20 @@ export function when(millis: number, now = new Date()): string {
   if (millis >= day) return time;
   if (millis >= day - 86_400_000) return `Yesterday, ${time}`;
   return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+}
+
+/** "Today", "Yesterday" or "Nov 29", for grouping lists by day. */
+export function dayLabel(millis: number, now = new Date()): string {
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (millis >= day) return "Today";
+  if (millis >= day - 86_400_000) return "Yesterday";
+  return new Date(millis).toLocaleDateString([], {
+    weekday: "long",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export function timeOnly(millis: number): string {
+  return new Date(millis).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }

@@ -1,8 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  LogIn,
+  MonitorCheck,
+  MousePointerClick,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { type Page, type Shared, syncedIds } from "../App";
 import { sentence } from "../text";
 import type { MoveOverview } from "../types";
-import { Card, Icon, Status } from "../ui";
+import { AppIcon, Card, Icon, Logo, Status } from "../ui";
+import { PendingApprovals } from "./Devices";
 
 type Step = MoveOverview["steps"][number];
 
@@ -70,30 +83,27 @@ export function Move({
 
   return (
     <div className="move-screen">
-      <header className="topbar">
-        <div className="row" style={{ gap: 14 }}>
-          <span className="brand" style={{ padding: 0 }}>
-            <span className="brand-mark" aria-hidden="true" />
-            Slipstra
-          </span>
+      <header className="topbar move-bar" data-tauri-drag-region>
+        <div className="row nowrap" style={{ gap: 12 }} data-tauri-drag-region>
+          <Logo size={22} />
+          <span className="strong">Slipstra</span>
           <span className="faint">/</span>
-          <span style={{ fontWeight: 500 }}>Move setup</span>
+          <span>Move setup</span>
         </div>
-        <div className="steps">
+        <ol className="steps" data-tauri-drag-region>
           {["Review", "Transfer", "Finish"].map((name, i) => (
-            <span key={name} className="row" style={{ gap: 8 }}>
-              {i > 0 && <Icon name="right" size={12} />}
-              <span className={i + 1 === stepNo ? "on" : i + 1 < stepNo ? "done" : ""}>
-                {i + 1} {name}
-              </span>
-            </span>
+            <li key={name} className={i + 1 === stepNo ? "on" : i + 1 < stepNo ? "done" : ""}>
+              {i > 0 && <Icon icon={ChevronRight} size={13} />}
+              <span className="step-no">{i + 1 < stepNo ? <Check size={11} /> : i + 1}</span>
+              {name}
+            </li>
           ))}
-        </div>
+        </ol>
         <div className="topbar-actions">
           {stepNo === 1 && (
             <>
               <button type="button" className="btn-secondary" onClick={onClose}>
-                Later
+                Not now
               </button>
               <button
                 type="button"
@@ -101,13 +111,15 @@ export function Move({
                 onClick={start}
                 disabled={busy || count === 0}
               >
-                {busy ? "Starting…" : `Start move (${count})`}
+                {busy ? "Starting…" : `Start move · ${count}`}
+                {!busy && <Icon icon={ArrowRight} size={14} />}
               </button>
             </>
           )}
           {stepNo !== 1 && (
             <button type="button" className="btn-secondary" onClick={onClose}>
               {finished ? "Done" : "Hide"}
+              {!finished && <Icon icon={X} size={14} />}
             </button>
           )}
         </div>
@@ -116,11 +128,14 @@ export function Move({
         {error && <div className="banner danger">{error}</div>}
         {stepNo === 1 && (
           <>
-            <Card
-              title="Bring your setup to this computer"
-              count={`${ready.length} changes`}
-              actions={<span className="muted">Nothing changes until you start</span>}
-            >
+            <div className="move-intro">
+              <h1>Bring your setup to this computer</h1>
+              <p className="muted">
+                Untick anything you don't want here. Nothing changes until you start, and every step
+                can be undone from the Timeline afterwards.
+              </p>
+            </div>
+            <Card title="Coming over" count={`${count} of ${ready.length + swaps.length}`}>
               {PHASES.map(([name]) => {
                 const rows = ready.filter((s) => phaseOf(s.itemId) === name);
                 if (!rows.length) return null;
@@ -129,24 +144,30 @@ export function Move({
             </Card>
             {(swaps.length > 0 || cant.length > 0) && (
               <div className="grid-2">
-                <Card title="App replacements" count={`${swaps.length} with no match here`}>
+                <Card title="Apps with no version here" count={swaps.length}>
                   {swaps.length === 0 ? (
                     <div className="card-body muted">Every app has a match on this computer.</div>
                   ) : (
                     <table className="t">
                       <thead>
                         <tr>
-                          <th>From your other computers</th>
-                          <th>On this computer</th>
+                          <th>Your app</th>
+                          <th>Use here instead</th>
                           <th className="right">Status</th>
                         </tr>
                       </thead>
                       <tbody>
                         {swaps.map((s) => (
                           <tr key={s.itemId}>
-                            <td className="strong">{appName(s)}</td>
+                            <td>
+                              <span className="name-cell">
+                                <AppIcon id={s.itemId} name={appName(s)} size={20} />
+                                {appName(s)}
+                              </span>
+                            </td>
                             <td>
                               <select
+                                className="select"
                                 aria-label={`Pick an app instead of ${appName(s)}`}
                                 value={chosen[s.itemId] ?? ""}
                                 onChange={(e) =>
@@ -165,7 +186,7 @@ export function Move({
                               {chosen[s.itemId] ? (
                                 <Status tone="ok">Matched</Status>
                               ) : (
-                                <Status tone="warn">Choose replacement</Status>
+                                <Status tone="idle">Skipped</Status>
                               )}
                             </td>
                           </tr>
@@ -174,13 +195,13 @@ export function Move({
                     </table>
                   )}
                 </Card>
-                <Card title="Can't come over" count={cant.length - swaps.length}>
+                <Card title="Can't come over yet" count={cant.length - swaps.length}>
                   {cant
                     .filter((s) => !s.canChoose)
                     .map((s) => (
-                      <div className="phase" key={s.itemId}>
+                      <div className="phase stacked" key={s.itemId}>
                         <span className="name">{sentence(s.description)}</span>
-                        <span className="detail">{sentence(s.skip ?? "")}</span>
+                        <span className="muted">{sentence(s.skip ?? "")}</span>
                       </div>
                     ))}
                   {cant.length === swaps.length && (
@@ -194,6 +215,112 @@ export function Move({
         {stepNo !== 1 && <Transfer progress={progress} plan={plan.current} finished={finished} />}
       </div>
     </div>
+  );
+}
+
+/** Moving to a new computer, seen from one that already has the setup: how to start. */
+export function MoveGuide({ shared, go }: { shared: Shared; go: (p: Page) => void }) {
+  const synced = syncedIds(shared.sync);
+  const items = (shared.sync?.items ?? []).filter((i) => synced.has(i.id) && !i.deleted);
+  const count = (cats: string[]) => items.filter((i) => cats.includes(i.category)).length;
+  const apps = items.filter((i) => i.category === "app");
+  const groups: [string, number][] = [
+    ["Apps", apps.length],
+    ["Settings and look", count(["setting", "look"])],
+    ["Extensions", count(["extension"])],
+    ["Files and app settings", count(["file", "app_config", "font"])],
+    ["Developer tools", count(["dev"])],
+    ["Game saves", count(["game_save"])],
+  ];
+  const waiting = shared.devices.some((d) => d.status === "pending");
+  const email = shared.account?.email;
+
+  const STEPS = [
+    {
+      icon: Download,
+      title: "Install Slipstra on the new computer",
+      text: "Mac, Windows or Linux. It can be brand new or freshly reinstalled.",
+    },
+    {
+      icon: LogIn,
+      title: `Sign in as ${email}`,
+      text: "The new computer shows a 6-digit security code.",
+    },
+    {
+      icon: MonitorCheck,
+      title: "Approve it here",
+      text: "It shows up right here and in Devices. Check the code matches, then approve.",
+    },
+    {
+      icon: MousePointerClick,
+      title: "Review and start on the new computer",
+      text: "Pick what comes over and a replacement for apps that don't exist there.",
+    },
+  ];
+
+  return (
+    <>
+      <header className="topbar" data-tauri-drag-region>
+        <div className="topbar-title" data-tauri-drag-region>
+          Move to a new computer
+        </div>
+      </header>
+      <div className="page">
+        <PendingApprovals shared={shared} />
+        <div className="move-guide">
+          <Card title="How it works">
+            <ol className="guide-steps">
+              {STEPS.map((s, i) => (
+                <li key={s.title} className={i === 2 && waiting ? "now" : ""}>
+                  <span className="guide-no">{i + 1}</span>
+                  <div>
+                    <div className="strong">{s.title}</div>
+                    <div className="muted">{s.text}</div>
+                  </div>
+                  <Icon icon={s.icon} size={18} />
+                </li>
+              ))}
+            </ol>
+            <div className="card-foot">
+              <span className="hint-line">
+                <span className="spinner" />
+                {waiting
+                  ? "A new computer is waiting for you to approve it, above."
+                  : "Looking for a new computer that signs in…"}
+              </span>
+            </div>
+          </Card>
+          <Card
+            title="What comes along"
+            count={synced.size}
+            actions={
+              <button type="button" className="btn-link" onClick={() => go("My Setup")}>
+                Choose
+                <Icon icon={ArrowRight} size={13} />
+              </button>
+            }
+          >
+            <div className="app-strip">
+              {apps.slice(0, 8).map((a) => (
+                <AppIcon key={a.id} id={a.id} name={String(a.value.name ?? a.id)} size={30} />
+              ))}
+              {apps.length > 8 && <span className="more">+{apps.length - 8}</span>}
+            </div>
+            {groups
+              .filter(([, n]) => n > 0)
+              .map(([name, n]) => (
+                <div className="phase" key={name}>
+                  <span className="name">{name}</span>
+                  <span className="detail">{n}</span>
+                </div>
+              ))}
+            <div className="card-foot">
+              Whatever you sync comes along. Anything new you turn on in My Setup does too.
+            </div>
+          </Card>
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -235,29 +362,17 @@ function ReviewPhase({
           }}
           onChange={toggleAll}
         />
-        <button
-          type="button"
-          className="btn-link"
-          style={{ color: "var(--sl-text)" }}
-          onClick={() => setOpen(!open)}
-        >
-          {name}
-        </button>
-        <span className="detail">
-          {on} of {rows.length}
-        </span>
-        <button
-          type="button"
-          className="btn-link"
-          onClick={() => setOpen(!open)}
-          aria-label="Show items"
-        >
-          <Icon name={open ? "chevron" : "right"} size={14} />
+        <button type="button" className="phase-toggle" onClick={() => setOpen(!open)}>
+          <span className="name">{name}</span>
+          <span className="detail">
+            {on === rows.length ? rows.length : `${on} of ${rows.length}`}
+          </span>
+          <Icon icon={open ? ChevronDown : ChevronRight} size={15} />
         </button>
       </div>
       {open &&
         rows.map((s) => (
-          <div className="phase sub" key={s.itemId}>
+          <label className="phase sub" key={s.itemId}>
             <input
               type="checkbox"
               checked={!off.has(s.itemId)}
@@ -268,8 +383,9 @@ function ReviewPhase({
                 setOff(next);
               }}
             />
+            {s.itemId.startsWith("app:") && <AppIcon id={s.itemId} name={appName(s)} size={18} />}
             <span>{sentence(s.description)}</span>
-          </div>
+          </label>
         ))}
     </>
   );
@@ -325,7 +441,7 @@ function Transfer({
       {phases.map((p) => (
         <div key={p.name} className={p.done === 0 && !p.active ? "phase waiting" : "phase"}>
           <span className={p.done === p.total ? "ring done" : p.active ? "ring active" : "ring"}>
-            {p.done === p.total && <Icon name="check" size={11} />}
+            {p.done === p.total && <Check size={11} strokeWidth={2.5} />}
           </span>
           <span className="name">{p.name}</span>
           <span className="detail">

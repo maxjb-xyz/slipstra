@@ -2,6 +2,7 @@
 //! to scanning in-process when the agent isn't running yet. Closing the window keeps the app in
 //! the tray/menu bar, which shows the agent's status.
 
+mod icons;
 mod update;
 
 use std::time::Duration;
@@ -67,6 +68,17 @@ fn api_url() -> String {
 }
 
 /// Slipstra's own version and whether an update is on its way.
+/// Icons of the apps installed here, as data URLs keyed by catalog id.
+#[tauri::command]
+async fn app_icons(
+    app: tauri::AppHandle,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || icons::app_icons(&cache))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn update_status(app: tauri::AppHandle) -> update::Report {
     app.state::<update::Updates>()
@@ -163,7 +175,8 @@ async fn share_candidates() -> Result<serde_json::Value, String> {
     }
 }
 
-/// Start (`synced: true`) or stop syncing items. Stopping never uninstalls anything.
+/// Start (`synced: true`) or stop syncing items found on this computer. They're here already,
+/// so nothing is applied here; stopping never uninstalls anything.
 #[tauri::command]
 async fn set_synced(items: Vec<slipstra_core::Item>, synced: bool) -> Result<(), String> {
     let items = items
@@ -173,7 +186,7 @@ async fn set_synced(items: Vec<slipstra_core::Item>, synced: bool) -> Result<(),
             i
         })
         .collect();
-    ask(Request::Edit { items }).await.map(drop)
+    ask(Request::SyncFromHere { items }).await.map(drop)
 }
 
 /// The synced profile and this computer's id in device-scoped items.
@@ -340,6 +353,7 @@ pub fn run() {
             conflicts,
             resolve_conflict,
             move_overview,
+            app_icons,
             app_updates,
             update_app,
             move_start,
