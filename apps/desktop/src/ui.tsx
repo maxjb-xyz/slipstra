@@ -96,7 +96,7 @@ function Brand({ icon, size }: { icon: SimpleIcon; size: number }) {
   const light = luminance(icon.hex) > 0.85;
   return (
     <span
-      className="app-icon brand"
+      className="app-icon mark"
       style={{
         width: size,
         height: size,

@@ -14,8 +14,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type Page, type Shared, syncedIds } from "../App";
 import { sentence } from "../text";
 import type { MoveOverview } from "../types";
-import { AppIcon, Card, Icon, Logo, Status } from "../ui";
-import { PendingApprovals } from "./Devices";
+import { AppIcon, Card, Icon, Logo, OsLogo, Status } from "../ui";
 
 type Step = MoveOverview["steps"][number];
 
@@ -50,6 +49,7 @@ export function Move({
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [custom, setCustom] = useState(false);
   // The reviewed plan, kept to show progress phase by phase once the Move runs.
   const plan = useRef<Step[]>([]);
   const { stage, progress, steps, choices } = overview;
@@ -79,6 +79,7 @@ export function Move({
   const cant = steps.filter((s) => s.skip);
   const swaps = cant.filter((s) => s.canChoose);
   const picked = Object.values(chosen).filter(Boolean).length;
+  const appSteps = ready.filter((st) => st.itemId.startsWith("app:"));
   const count = ready.filter((s) => !off.has(s.itemId)).length + picked;
 
   return (
@@ -105,15 +106,17 @@ export function Move({
               <button type="button" className="btn-secondary" onClick={onClose}>
                 Not now
               </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={start}
-                disabled={busy || count === 0}
-              >
-                {busy ? "Starting…" : `Start move · ${count}`}
-                {!busy && <Icon icon={ArrowRight} size={14} />}
-              </button>
+              {custom && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={start}
+                  disabled={busy || count === 0}
+                >
+                  {busy ? "Starting…" : `Start move · ${count}`}
+                  {!busy && <Icon icon={ArrowRight} size={14} />}
+                </button>
+              )}
             </>
           )}
           {stepNo !== 1 && (
@@ -128,93 +131,208 @@ export function Move({
         {error && <div className="banner danger">{error}</div>}
         {stepNo === 1 && (
           <>
-            <div className="move-intro">
-              <h1>Bring your setup to this computer</h1>
-              <p className="muted">
-                Untick anything you don't want here. Nothing changes until you start, and every step
-                can be undone from the Timeline afterwards.
-              </p>
-            </div>
-            <Card title="Coming over" count={`${count} of ${ready.length + swaps.length}`}>
-              {PHASES.map(([name]) => {
-                const rows = ready.filter((s) => phaseOf(s.itemId) === name);
-                if (!rows.length) return null;
-                return <ReviewPhase key={name} name={name} rows={rows} off={off} setOff={setOff} />;
-              })}
-            </Card>
-            {(swaps.length > 0 || cant.length > 0) && (
-              <div className="grid-2">
-                <Card title="Apps with no version here" count={swaps.length}>
-                  {swaps.length === 0 ? (
-                    <div className="card-body muted">Every app has a match on this computer.</div>
-                  ) : (
-                    <table className="t">
-                      <thead>
-                        <tr>
-                          <th>Your app</th>
-                          <th>Use here instead</th>
-                          <th className="right">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {swaps.map((s) => (
-                          <tr key={s.itemId}>
-                            <td>
-                              <span className="name-cell">
-                                <AppIcon id={s.itemId} name={appName(s)} size={20} />
-                                {appName(s)}
-                              </span>
-                            </td>
-                            <td>
-                              <select
-                                className="select"
-                                aria-label={`Pick an app instead of ${appName(s)}`}
-                                value={chosen[s.itemId] ?? ""}
-                                onChange={(e) =>
-                                  setChosen({ ...chosen, [s.itemId]: e.target.value })
-                                }
-                              >
-                                <option value="">Skip it</option>
-                                {choices.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="right">
-                              {chosen[s.itemId] ? (
-                                <Status tone="ok">Matched</Status>
-                              ) : (
-                                <Status tone="idle">Skipped</Status>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </Card>
-                <Card title="Can't come over yet" count={cant.length - swaps.length}>
-                  {cant
-                    .filter((s) => !s.canChoose)
-                    .map((s) => (
-                      <div className="phase stacked" key={s.itemId}>
-                        <span className="name">{sentence(s.description)}</span>
-                        <span className="muted">{sentence(s.skip ?? "")}</span>
-                      </div>
-                    ))}
-                  {cant.length === swaps.length && (
-                    <div className="card-body muted">Everything else can come over.</div>
-                  )}
-                </Card>
+            <section className="move-hero">
+              <div className="app-strip center">
+                {appSteps.slice(0, 7).map((st) => (
+                  <AppIcon key={st.itemId} id={st.itemId} name={appName(st)} size={40} />
+                ))}
+                {appSteps.length > 7 && <span className="more">+{appSteps.length - 7}</span>}
               </div>
+              <h1>Bring your setup to this computer</h1>
+              <p className="muted">{summary(ready)}</p>
+              <button
+                type="button"
+                className="btn-primary btn-hero"
+                onClick={start}
+                disabled={busy || count === 0}
+              >
+                {busy ? "Starting…" : "Move everything"}
+                {!busy && <Icon icon={ArrowRight} size={16} />}
+              </button>
+              <p className="fine">
+                Nothing changes until you start. Every step can be undone from the Timeline.
+                {swaps.length > 0 &&
+                  ` ${swaps.length} ${swaps.length === 1 ? "app has" : "apps have"} no version here and will be skipped unless you pick a replacement.`}
+              </p>
+              <button type="button" className="btn-link" onClick={() => setCustom(!custom)}>
+                {custom ? "Hide details" : "Choose what comes over"}
+                <Icon icon={custom ? ChevronDown : ChevronRight} size={13} />
+              </button>
+            </section>
+            {custom && (
+              <>
+                <Card title="Coming over" count={`${count} of ${ready.length + swaps.length}`}>
+                  {PHASES.map(([name]) => {
+                    const rows = ready.filter((s) => phaseOf(s.itemId) === name);
+                    if (!rows.length) return null;
+                    return (
+                      <ReviewPhase key={name} name={name} rows={rows} off={off} setOff={setOff} />
+                    );
+                  })}
+                </Card>
+                {(swaps.length > 0 || cant.length > 0) && (
+                  <div className="grid-2">
+                    <Card title="Apps with no version here" count={swaps.length}>
+                      {swaps.length === 0 ? (
+                        <div className="card-body muted">
+                          Every app has a match on this computer.
+                        </div>
+                      ) : (
+                        <table className="t">
+                          <thead>
+                            <tr>
+                              <th>Your app</th>
+                              <th>Use here instead</th>
+                              <th className="right">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {swaps.map((s) => (
+                              <tr key={s.itemId}>
+                                <td>
+                                  <span className="name-cell">
+                                    <AppIcon id={s.itemId} name={appName(s)} size={20} />
+                                    {appName(s)}
+                                  </span>
+                                </td>
+                                <td>
+                                  <select
+                                    className="select"
+                                    aria-label={`Pick an app instead of ${appName(s)}`}
+                                    value={chosen[s.itemId] ?? ""}
+                                    onChange={(e) =>
+                                      setChosen({ ...chosen, [s.itemId]: e.target.value })
+                                    }
+                                  >
+                                    <option value="">Skip it</option>
+                                    {choices.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td className="right">
+                                  {chosen[s.itemId] ? (
+                                    <Status tone="ok">Matched</Status>
+                                  ) : (
+                                    <Status tone="idle">Skipped</Status>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </Card>
+                    <Card title="Can't come over yet" count={cant.length - swaps.length}>
+                      {cant
+                        .filter((s) => !s.canChoose)
+                        .map((s) => (
+                          <div className="phase stacked" key={s.itemId}>
+                            <span className="name">{sentence(s.description)}</span>
+                            <span className="muted">{sentence(s.skip ?? "")}</span>
+                          </div>
+                        ))}
+                      {cant.length === swaps.length && (
+                        <div className="card-body muted">Everything else can come over.</div>
+                      )}
+                    </Card>
+                  </div>
+                )}
+              </>
             )}
           </>
         )}
         {stepNo !== 1 && <Transfer progress={progress} plan={plan.current} finished={finished} />}
       </div>
     </div>
+  );
+}
+
+/**
+ * The one action on this side: approve the new computer, which sends it the setup. Until a
+ * new computer signs in, it says how to get one there.
+ */
+function MoveHero({
+  shared,
+  total,
+  apps,
+}: {
+  shared: Shared;
+  total: number;
+  apps: { id: string; value: Record<string, unknown> }[];
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pending = shared.devices.find((d) => d.status === "pending");
+
+  async function run(cmd: string, deviceId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await invoke(cmd, { deviceId });
+      shared.reload();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="move-hero">
+      <div className="app-strip center">
+        {apps.slice(0, 7).map((a) => (
+          <AppIcon key={a.id} id={a.id} name={String(a.value.name ?? a.id)} size={40} />
+        ))}
+        {apps.length > 7 && <span className="more">+{apps.length - 7}</span>}
+      </div>
+      {pending ? (
+        <>
+          <h1>
+            <OsLogo os={pending.os} size={20} /> {pending.name} is ready for your setup
+          </h1>
+          <p className="muted">
+            Make sure it shows <span className="mono-inline">{pending.fingerprint}</span>, then send
+            it everything: {total} items. It asks once more on that screen before anything changes
+            there.
+          </p>
+          <div className="row" style={{ justifyContent: "center" }}>
+            <button
+              type="button"
+              className="btn-secondary btn-hero"
+              disabled={busy}
+              onClick={() => run("revoke_device", pending.id)}
+            >
+              Not mine
+            </button>
+            <button
+              type="button"
+              className="btn-primary btn-hero"
+              disabled={busy}
+              onClick={() => run("approve_device", pending.id)}
+            >
+              <Icon icon={Check} size={16} />
+              Approve and move
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <h1>Move to a new computer</h1>
+          <p className="muted">
+            Install Slipstra on the new computer and sign in as {shared.account?.email}. Your whole
+            setup, {total} items, comes over in one click.
+          </p>
+          <p className="hint-line center">
+            <span className="spinner" />
+            Waiting for your new computer to sign in…
+          </p>
+        </>
+      )}
+      {error && <p className="error">{error}</p>}
+    </section>
   );
 }
 
@@ -232,7 +350,6 @@ export function MoveGuide({ shared, go }: { shared: Shared; go: (p: Page) => voi
     ["Developer tools", count(["dev"])],
     ["Game saves", count(["game_save"])],
   ];
-  const waiting = shared.devices.some((d) => d.status === "pending");
   const email = shared.account?.email;
 
   const STEPS = [
@@ -249,12 +366,12 @@ export function MoveGuide({ shared, go }: { shared: Shared; go: (p: Page) => voi
     {
       icon: MonitorCheck,
       title: "Approve it here",
-      text: "It shows up right here and in Devices. Check the code matches, then approve.",
+      text: "It shows up at the top of this page. Check the code matches, then approve.",
     },
     {
       icon: MousePointerClick,
-      title: "Review and start on the new computer",
-      text: "Pick what comes over and a replacement for apps that don't exist there.",
+      title: "Click Move everything on the new computer",
+      text: "Or choose what comes over and replacements for apps that don't exist there.",
     },
   ];
 
@@ -266,12 +383,12 @@ export function MoveGuide({ shared, go }: { shared: Shared; go: (p: Page) => voi
         </div>
       </header>
       <div className="page">
-        <PendingApprovals shared={shared} />
+        <MoveHero shared={shared} total={synced.size} apps={apps} />
         <div className="move-guide">
           <Card title="How it works">
             <ol className="guide-steps">
               {STEPS.map((s, i) => (
-                <li key={s.title} className={i === 2 && waiting ? "now" : ""}>
+                <li key={s.title}>
                   <span className="guide-no">{i + 1}</span>
                   <div>
                     <div className="strong">{s.title}</div>
@@ -281,14 +398,6 @@ export function MoveGuide({ shared, go }: { shared: Shared; go: (p: Page) => voi
                 </li>
               ))}
             </ol>
-            <div className="card-foot">
-              <span className="hint-line">
-                <span className="spinner" />
-                {waiting
-                  ? "A new computer is waiting for you to approve it, above."
-                  : "Looking for a new computer that signs in…"}
-              </span>
-            </div>
           </Card>
           <Card
             title="What comes along"
@@ -322,6 +431,32 @@ export function MoveGuide({ shared, go }: { shared: Shared; go: (p: Page) => voi
       </div>
     </>
   );
+}
+
+const NOUNS: Record<string, [string, string]> = {
+  Settings: ["setting", "settings"],
+  Extensions: ["extension", "extensions"],
+  Apps: ["app", "apps"],
+  "Developer tools": ["developer tool", "developer tools"],
+  "Game saves": ["game save", "game saves"],
+  "Files and app settings": ["file", "files"],
+};
+
+/** "6 apps, 2 settings, your look, 1 extension and 2 files", from the plan. */
+function summary(steps: Step[]): string {
+  const counts = PHASES.map(
+    ([name]) => [name, steps.filter((s) => phaseOf(s.itemId) === name).length] as const,
+  )
+    .filter(([, n]) => n > 0)
+    .map(([name, n]) => {
+      if (name === "Look") return "your look";
+      const [one, many] = NOUNS[name] ?? [name, name];
+      return `${n} ${n === 1 ? one : many}`;
+    });
+  if (!counts.length) return "Nothing to bring over.";
+  const last = counts.pop();
+  const text = `${counts.length ? `${counts.join(", ")} and ${last}` : last}, from your other computers.`;
+  return `${text[0]?.toUpperCase()}${text.slice(1)}`;
 }
 
 function appName(s: Step): string {

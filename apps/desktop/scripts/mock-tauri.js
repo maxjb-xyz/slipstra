@@ -54,6 +54,18 @@
     },
   ];
 
+  if (scene === "pending") {
+    devices.push({
+      id: "air",
+      name: "MacBook Air",
+      os: "macos",
+      status: "pending",
+      fingerprint: "482 905",
+      thisDevice: false,
+      createdAt: now - min,
+    });
+  }
+
   const item = (id, category, value, extra = {}) => ({
     id,
     category,

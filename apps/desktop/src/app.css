@@ -632,16 +632,22 @@ table.t.timeline {
   border-color: rgba(37, 99, 235, 0.45);
 }
 .app-icon {
-  display: inline-grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   border-radius: 22%;
+  line-height: 0;
+}
+.app-icon > svg {
+  display: block;
+  flex-shrink: 0;
 }
 .app-icon.real {
   object-fit: contain;
   border-radius: 0;
 }
-.app-icon.brand {
+.app-icon.mark {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 .app-icon.neutral {
@@ -1296,4 +1302,47 @@ html.mac .move-bar {
   font-size: 12.5px;
   color: var(--sl-text-secondary);
   margin-left: 4px;
+}
+
+.move-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 32px 24px 26px;
+  border: 1px solid var(--sl-hairline);
+  border-radius: 12px;
+  background:
+    radial-gradient(120% 140% at 50% 0%, rgba(37, 99, 235, 0.16), transparent 60%),
+    var(--sl-surface);
+  flex-shrink: 0;
+}
+.move-hero h1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.move-hero p {
+  margin: 0;
+  max-width: 560px;
+}
+.move-hero .fine {
+  font-size: 12.5px;
+  color: var(--sl-text-faint);
+}
+.move-hero .app-strip {
+  padding: 0 0 6px;
+}
+.app-strip.center {
+  justify-content: center;
+}
+.btn-hero {
+  height: 42px;
+  padding: 0 22px;
+  font-size: 14.5px;
+  margin-top: 6px;
 }

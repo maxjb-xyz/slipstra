@@ -47,7 +47,9 @@ const SHOTS = [
   ["updates", "home", [nav("Updates")]],
   ["settings", "home", [nav("Settings")]],
   ["move-start", "home", [nav("Move")]],
+  ["move-approve", "pending", [nav("Move")]],
   ["move-review", "review", [nav("Move")]],
+  ["move-review-details", "review", [nav("Move"), click(/Choose what comes over/), click(/^Apps/)]],
   ["move-transfer", "running", [nav("Move")]],
   ["signed-out", "signed-out", []],
   [
