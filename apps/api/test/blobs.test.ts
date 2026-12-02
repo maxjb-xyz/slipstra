@@ -9,6 +9,7 @@ describe("blob keys", () => {
   });
 
   it("refuse unknown kinds and ids that aren't 64 hex characters", () => {
+    expect(blobKey("file", "acct_1", id)).toBe(`file/acct_1/${id}`);
     expect(blobKey("files", "acct_1", id)).toBeNull();
     expect(blobKey("clip", "acct_1", "A".repeat(64))).toBeNull();
     expect(blobKey("clip", "acct_1", "../x")).toBeNull();

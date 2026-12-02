@@ -5,7 +5,9 @@
 //! - apps that match the catalog and have a package Slipstra can install on this OS, scoped
 //!   to this OS (`app:<catalog id>`);
 //! - light or dark mode, everywhere (`look:dark-mode`);
-//! - Chrome extensions from the Web Store, everywhere (`extension:chrome:<id>`).
+//! - Chrome extensions from the Web Store, everywhere (`extension:chrome:<id>`);
+//! - dotfiles found by the dev scan (`dev:<path>`): shell startup files per OS, the rest
+//!   everywhere. Files that usually hold secrets (`.npmrc`) and folders aren't offered.
 
 use std::collections::BTreeMap;
 
@@ -24,7 +26,7 @@ pub struct Candidate {
     pub item: Item,
     /// What the person sees, e.g. "Visual Studio Code".
     pub label: String,
-    /// "Apps", "Extensions" or "Look".
+    /// "Look", "Apps", "Extensions" or "Dotfiles".
     pub group: String,
     /// Extra context, e.g. "Chrome" or "Dark".
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -137,6 +139,69 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
     }
     out.extend(apps);
     out.extend(extensions);
+    if let Some(home) = home_dir() {
+        out.extend(dotfiles(&home, &report.dev.dotfiles, report.os));
+    }
+    out
+}
+
+fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// Offered up to this size; the agent moves anything over 64 KB to R2 when it's shared.
+pub const MAX_DOTFILE: u64 = 1024 * 1024;
+const SECRET_DOTFILES: &[&str] = &[".npmrc"];
+const SHELL_FILES: &[&str] = &[
+    ".bashrc",
+    ".bash_profile",
+    ".zshrc",
+    ".zprofile",
+    ".profile",
+];
+
+/// Candidates for dotfiles at `rels` (paths relative to `home`).
+pub fn dotfiles(home: &std::path::Path, rels: &[String], os: Os) -> Vec<Candidate> {
+    use base64::Engine as _;
+    let mut out = Vec::new();
+    for rel in rels {
+        if SECRET_DOTFILES.contains(&rel.as_str()) {
+            continue;
+        }
+        let path = home.join(rel);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > MAX_DOTFILE {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let rel = rel.replace('\\', "/");
+        let shown = format!("~/{rel}");
+        let value = match String::from_utf8(bytes) {
+            Ok(text) => json!({ "path": shown, "content": text }),
+            Err(e) => json!({
+                "path": shown,
+                "contentBase64": base64::engine::general_purpose::STANDARD.encode(e.into_bytes()),
+            }),
+        };
+        let scope = if SHELL_FILES.contains(&rel.as_str()) {
+            Scope::Os { os }
+        } else {
+            Scope::Everywhere
+        };
+        out.push(Candidate {
+            item: item(format!("dev:{rel}"), Category::Dev, scope, value),
+            label: shown,
+            group: "Dotfiles".into(),
+            detail: None,
+            synced: false,
+        });
+    }
     out
 }
 
@@ -264,6 +329,28 @@ mod tests {
         mark_synced(&mut got, &synced);
         assert!(got[0].synced);
         assert!(!got[1].synced);
+    }
+
+    #[test]
+    fn offers_dotfiles_but_not_secrets_or_folders() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        std::fs::write(h.join(".gitconfig"), "[user]\n").unwrap();
+        std::fs::write(h.join(".zshrc"), "export A=1\n").unwrap();
+        std::fs::write(h.join(".npmrc"), "//registry/:_authToken=x\n").unwrap();
+        std::fs::create_dir_all(h.join(".config/nvim")).unwrap();
+        std::fs::write(h.join(".vimrc"), [0xffu8, 0]).unwrap();
+        let rels: Vec<String> = [".gitconfig", ".zshrc", ".npmrc", ".config/nvim", ".vimrc"]
+            .map(String::from)
+            .to_vec();
+        let got = dotfiles(h, &rels, Os::Macos);
+        let ids: Vec<&str> = got.iter().map(|c| c.item.id.as_str()).collect();
+        assert_eq!(ids, ["dev:.gitconfig", "dev:.zshrc", "dev:.vimrc"]);
+        assert_eq!(got[0].item.scope, Scope::Everywhere);
+        assert_eq!(got[0].item.value["path"], "~/.gitconfig");
+        assert_eq!(got[0].item.value["content"], "[user]\n");
+        assert_eq!(got[1].item.scope, Scope::Os { os: Os::Macos });
+        assert_eq!(got[2].item.value["contentBase64"], "/wA=");
     }
 
     #[test]

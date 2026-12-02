@@ -28,6 +28,45 @@ use tracing::{info, warn};
 
 pub use replica::Replica;
 
+/// Largest ciphertext the hub accepts for one op (`apps/api/src/protocol.ts`).
+pub const MAX_CIPHERTEXT: usize = 256 * 1024;
+/// Keep one push message well under the WebSocket message limit of 1 MiB.
+const MAX_BATCH_BYTES: usize = 768 * 1024;
+
+/// The next pending edits to push, sealed, within the hub's limits. An item too big to ever
+/// be accepted is dropped from the queue with a warning, so it can't block the edits after
+/// it; it stays on this computer.
+fn next_batch(vault: &Vault, replica: &Mutex<Replica>) -> (Vec<Item>, Vec<SealedOp>) {
+    let mut r = lock(replica);
+    let mut batch = Vec::new();
+    let mut ops = Vec::new();
+    let mut size = 0;
+    let mut too_big = Vec::new();
+    for item in r.pending() {
+        let op = vault.seal(&item);
+        if op.ciphertext.len() > MAX_CIPHERTEXT {
+            warn!(item = %item.id, bytes = op.ciphertext.len(), "item too big to sync, dropped");
+            too_big.push(item);
+            continue;
+        }
+        if batch.len() == BATCH
+            || (size + op.ciphertext.len() > MAX_BATCH_BYTES && !batch.is_empty())
+        {
+            break;
+        }
+        size += op.ciphertext.len();
+        batch.push(item);
+        ops.push(op);
+    }
+    if !too_big.is_empty() {
+        r.pushed(&too_big);
+        if let Err(e) = r.save() {
+            warn!(error = %e, "couldn't save the replica");
+        }
+    }
+    (batch, ops)
+}
+
 /// Ops per push, matching the hub's limit.
 const BATCH: usize = 500;
 
@@ -187,10 +226,9 @@ async fn session(
     loop {
         // Push pending local edits when nothing is in flight.
         if in_flight.is_none() {
-            let batch: Vec<Item> = lock(replica).pending().into_iter().take(BATCH).collect();
+            let (batch, ops) = next_batch(vault, replica);
             status.send_modify(|s| s.pending = lock(replica).pending().len());
             if !batch.is_empty() {
-                let ops: Vec<SealedOp> = batch.iter().map(|i| vault.seal(i)).collect();
                 if let Err(e) = tx.send(send(&ClientMessage::Push { ops: &ops })).await {
                     return Ended::Lost(e.to_string());
                 }
@@ -304,6 +342,44 @@ async fn session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(id: &str, text_len: usize) -> Item {
+        let mut value = serde_json::Map::new();
+        value.insert("text".into(), "x".repeat(text_len).into());
+        Item {
+            id: id.into(),
+            category: slipstra_core::Category::Setting,
+            scope: slipstra_core::Scope::Everywhere,
+            version: "1764615600000-0000-a".parse().unwrap(),
+            deleted: false,
+            excluded_on: vec![],
+            children: None,
+            value,
+        }
+    }
+
+    #[test]
+    fn batches_stay_within_limits_and_drop_items_too_big_to_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let replica = Mutex::new(Replica::open(dir.path(), "dev_a").unwrap());
+        let vault = Vault::new(&slipstra_vault::ProfileKey::generate());
+        lock(&replica).edit(vec![
+            item("setting:a", 10),
+            item("setting:huge", 300 * 1024),
+            item("setting:b", 150 * 1024),
+            item("setting:c", 150 * 1024),
+            item("setting:d", 150 * 1024),
+            item("setting:e", 150 * 1024),
+        ]);
+        let (batch, ops) = next_batch(&vault, &replica);
+        let ids: Vec<&str> = batch.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["setting:a", "setting:b", "setting:c", "setting:d"]);
+        assert!(ops.iter().map(|o| o.ciphertext.len()).sum::<usize>() <= MAX_BATCH_BYTES);
+        // The huge one is out of the queue; the rest wait for the next push.
+        let pending: Vec<String> = lock(&replica).pending().into_iter().map(|i| i.id).collect();
+        assert_eq!(pending.len(), 5);
+        assert!(!pending.contains(&"setting:huge".to_string()));
+    }
 
     #[test]
     fn sync_url_switches_scheme() {

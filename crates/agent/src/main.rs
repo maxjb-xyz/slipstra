@@ -2,6 +2,7 @@
 //! the desktop app and CLI use, and owns the apply engine and its Timeline.
 
 mod clipboard;
+mod files;
 mod service;
 mod sync;
 
@@ -324,7 +325,16 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             Err(e) => error(e),
         },
         Request::SignOut => ok(state.account.sign_out().await),
-        Request::Edit { items } => {
+        Request::Edit { mut items } => {
+            // A deletion carries no content: it only has to win over the older version.
+            for i in items.iter_mut().filter(|i| i.deleted) {
+                i.value.clear();
+                i.children = None;
+            }
+            let items = match files::externalize(&state, items).await {
+                Ok(i) => i,
+                Err(e) => return error(e),
+            };
             let guard = state.sync.lock().await;
             let Some(rt) = guard.as_ref() else {
                 return error("sign in and approve this computer to sync");

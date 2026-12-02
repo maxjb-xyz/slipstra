@@ -19,9 +19,10 @@ pub fn builtin(
     os: Os,
     shell: Arc<dyn Shell>,
     catalog: BTreeMap<String, CatalogApp>,
+    chunks: std::path::PathBuf,
 ) -> Vec<Box<dyn Applier>> {
     vec![
-        Box::new(file::FileApplier::new(crate::paths::home())),
+        Box::new(file::FileApplier::new(crate::paths::home()).with_chunks(chunks)),
         Box::new(look::DarkMode::new(os, shell.clone())),
         Box::new(extension::ChromeExtensions::new(
             os,
