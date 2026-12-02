@@ -511,7 +511,9 @@ mod tests {
         assert_eq!(b[0].item.id, "bookmarks:chrome");
         assert_eq!(
             b[0].item.value["localPath"],
-            std::path::Path::new("/data/Chrome/Default/Bookmarks")
+            std::path::Path::new("/data/Chrome")
+                .join("Default")
+                .join("Bookmarks")
                 .to_string_lossy()
                 .as_ref()
         );
