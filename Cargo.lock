@@ -2207,8 +2207,6 @@ checksum = "eebcc3aff044e5944a8fbaf69eb277d11986064cba30c468730e8b9909fb551c"
 dependencies = [
  "byteorder",
  "log",
- "security-framework 2.11.1",
- "security-framework 3.7.0",
  "windows-sys 0.60.2",
  "zeroize",
 ]
@@ -3422,7 +3420,7 @@ dependencies = [
  "openssl-probe",
  "rustls-pki-types",
  "schannel",
- "security-framework 3.7.0",
+ "security-framework",
 ]
 
 [[package]]
@@ -3450,7 +3448,7 @@ dependencies = [
  "rustls-native-certs",
  "rustls-platform-verifier-android",
  "rustls-webpki",
- "security-framework 3.7.0",
+ "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
  "windows-sys 0.61.2",
@@ -3559,19 +3557,6 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
-
-[[package]]
-name = "security-framework"
-version = "2.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "897b2245f0b511c87893af39b033e5ca9cce68824c4d7e7630b5a1d339658d02"
-dependencies = [
- "bitflags 2.13.2",
- "core-foundation 0.9.4",
- "core-foundation-sys",
- "libc",
- "security-framework-sys",
-]
 
 [[package]]
 name = "security-framework"
@@ -3893,7 +3878,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "slipstra-account"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "keyring",
@@ -3908,7 +3893,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-agent"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3931,7 +3916,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-apply"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -3947,7 +3932,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-catalog"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_yaml",
@@ -3957,7 +3942,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3970,7 +3955,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-clipboard"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "arboard",
  "objc2",
@@ -3986,7 +3971,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3996,7 +3981,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-desktop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4013,7 +3998,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-ipc"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "serde",
@@ -4025,7 +4010,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-scan"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4038,7 +4023,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-sync"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "futures-util",
  "serde",
@@ -4054,7 +4039,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-vault"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",

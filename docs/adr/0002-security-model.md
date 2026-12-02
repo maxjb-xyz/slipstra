@@ -14,7 +14,7 @@ A managed device can hold both. Items an org pushes or must audit live in the or
 ## Other rules
 
 - Everything is encrypted on the device (XChaCha20-Poly1305) before it leaves. The hub sees opaque item keys, clock stamps and ciphertext only.
-- Device keys live in the OS keychain. New devices are approved from an existing device or with a recovery code.
+- Device keys live in Windows Credential Manager, or a user-only file on macOS and Linux. New devices are approved from an existing device or with a recovery code.
 - Public setup pages are a separate, stripped, unencrypted copy of what the person chose to share.
 - Passwords are never synced. SSH keys sync only by explicit per-key opt-in.
 - Every Plan has a dry run; apply takes a snapshot first and can roll back.
@@ -30,4 +30,4 @@ A managed device can hold both. Items an org pushes or must audit live in the or
 5. **Recovery.** With no other computer, the recovery code rebuilds the profile key locally and proves it to the server with the verifier.
 6. **Revoke** signs a device out, deletes its wrapped key and closes its sync connection.
 
-Device tokens are random 32-byte bearer tokens stored as hashes on the server. On the device, the token, the device key and the profile key live in macOS Keychain or Windows Credential Manager. On Linux they're in a user-only file for now (Secret Service later).
+Device tokens are random 32-byte bearer tokens stored as hashes on the server. On the device, the token, the device key and the profile key live in Windows Credential Manager. On macOS and Linux they're in a user-only file in the agent's data folder: macOS moves to the login keychain once builds carry a Developer ID signature (an ad-hoc signed agent changes identity with every update, so the keychain prompts in a loop), Linux to Secret Service later. The agent reads them once per launch and never retries a refused read.
