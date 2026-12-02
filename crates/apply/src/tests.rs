@@ -376,6 +376,11 @@ fn dark(on: bool) -> Item {
 #[test]
 fn dark_mode_on_linux_round_trips() {
     let shell = Arc::new(FakeShell::default());
+    shell
+        .missing
+        .lock()
+        .unwrap()
+        .push("plasma-apply-colorscheme".into());
     shell.answer(
         "gsettings get org.gnome.desktop.interface color-scheme",
         true,
@@ -385,14 +390,46 @@ fn dark_mode_on_linux_round_trips() {
     let before = a.capture(&dark(true)).unwrap();
     a.apply(&dark(true)).unwrap();
     a.restore(&dark(true), &before).unwrap();
-    let calls = shell.calls();
+    let sets: Vec<String> = shell
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("gsettings set"))
+        .collect();
     assert_eq!(
-        calls[1],
-        "gsettings set org.gnome.desktop.interface color-scheme prefer-dark"
+        sets,
+        [
+            "gsettings set org.gnome.desktop.interface color-scheme prefer-dark",
+            "gsettings set org.gnome.desktop.interface color-scheme default"
+        ]
     );
+}
+
+#[test]
+fn dark_mode_on_kde_uses_plasmas_color_scheme() {
+    let shell = Arc::new(FakeShell::default());
+    shell.missing.lock().unwrap().push("kreadconfig6".into());
+    shell.answer(
+        "kreadconfig5 --file kdeglobals --group General --key ColorScheme",
+        true,
+        "CachyOSLight\n",
+    );
+    let a = DarkMode::new(Os::Linux, shell.clone());
+    assert_eq!(a.check(&Action::Add, &dark(true)), Ok(()));
+    let before = a.capture(&dark(true)).unwrap();
+    assert_eq!(before, json!({ "kdeColorScheme": "CachyOSLight" }));
+    a.apply(&dark(true)).unwrap();
+    a.restore(&dark(true), &before).unwrap();
+    let sets: Vec<String> = shell
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("plasma-apply-colorscheme"))
+        .collect();
     assert_eq!(
-        calls[2],
-        "gsettings set org.gnome.desktop.interface color-scheme default"
+        sets,
+        [
+            "plasma-apply-colorscheme BreezeDark",
+            "plasma-apply-colorscheme CachyOSLight"
+        ]
     );
 }
 
@@ -578,6 +615,33 @@ fn chrome_extension_on_windows_and_linux() {
         .contains("admin"));
     let bad = item("extension:chrome:nope", Category::Extension, json!({}));
     assert!(a.check(&Action::Add, &bad).is_err());
+
+    // Linux: the helper writes Chrome's system folder; undo takes the file away again.
+    let shell = Arc::new(FakeShell::default());
+    let a = ChromeExtensions::new(Os::Linux, shell.clone(), None)
+        .with_helper(Some(PathBuf::from("/opt/slipstra/slipstra-agent")));
+    assert_eq!(a.check(&Action::Add, &ublock()), Ok(()));
+    a.apply(&ublock()).unwrap();
+    a.restore(&ublock(), &json!({ "file": null })).unwrap();
+    let calls = shell.calls();
+    assert_eq!(
+        calls[calls.len() - 2..],
+        [
+            format!("pkexec /opt/slipstra/slipstra-agent helper add-extension chrome {UBLOCK}"),
+            format!("pkexec /opt/slipstra/slipstra-agent helper remove-extension chrome {UBLOCK}"),
+        ]
+    );
+
+    // Chrome from Flathub can't see that folder.
+    shell
+        .missing
+        .lock()
+        .unwrap()
+        .extend(["google-chrome-stable", "google-chrome"].map(String::from));
+    assert!(a
+        .check(&Action::Add, &ublock())
+        .unwrap_err()
+        .contains("Flathub"));
 }
 
 #[test]

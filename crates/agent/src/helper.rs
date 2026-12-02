@@ -23,6 +23,9 @@ pub fn run(action: &str, manager: &str, app_id: &str) -> Result<()> {
     if (action, manager) == ("setup", "flatpak") {
         return setup_flatpak();
     }
+    if manager == "chrome" && matches!(action, "add-extension" | "remove-extension") {
+        return chrome_extension(action == "add-extension", app_id);
+    }
     let catalog = slipstra_catalog::builtin();
     let app = catalog
         .get(app_id)
@@ -102,6 +105,31 @@ fn setup_flatpak() -> Result<()> {
         .context("couldn't run the package manager")?;
     if !status.success() {
         bail!("installing Flatpak failed ({status})");
+    }
+    Ok(())
+}
+
+/// Add or remove Chrome's external-extension file for one Web Store extension id. The id is
+/// checked to be one (32 letters a to p), so it can't name another path.
+fn chrome_extension(add: bool, id: &str) -> Result<()> {
+    if id.len() != 32 || !id.bytes().all(|b| (b'a'..=b'p').contains(&b)) {
+        bail!("{id} isn't a Chrome extension id");
+    }
+    let dir = std::path::Path::new(slipstra_apply::appliers::extension::LINUX_DIR);
+    let path = dir.join(format!("{id}.json"));
+    if add {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(&path, slipstra_apply::appliers::extension::mac_entry())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        }
+    } else {
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
     }
     Ok(())
 }
