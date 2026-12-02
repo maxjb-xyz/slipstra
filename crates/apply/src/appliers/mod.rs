@@ -1,5 +1,6 @@
 //! The appliers that ship with the agent.
 
+pub mod extension;
 pub mod file;
 pub mod look;
 pub mod package;
@@ -22,6 +23,11 @@ pub fn builtin(
     vec![
         Box::new(file::FileApplier::new(crate::paths::home())),
         Box::new(look::DarkMode::new(os, shell.clone())),
+        Box::new(extension::ChromeExtensions::new(
+            os,
+            shell.clone(),
+            crate::paths::home(),
+        )),
         Box::new(package::Packages::new(os, shell, catalog)),
     ]
 }

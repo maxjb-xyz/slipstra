@@ -1,5 +1,6 @@
 id: firefox
 name: Firefox
+aliases: ["Mozilla Firefox"]
 packages:
   winget: Mozilla.Firefox
   brew_cask: firefox

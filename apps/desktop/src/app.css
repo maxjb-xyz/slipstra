@@ -256,3 +256,13 @@ input[type="checkbox"] {
   align-items: center;
   gap: 8px;
 }
+
+.row {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.list.share li label {
+  cursor: pointer;
+}

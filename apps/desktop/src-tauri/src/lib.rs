@@ -124,6 +124,28 @@ async fn sign_out() -> Result<(), String> {
     ask(Request::SignOut).await.map(drop)
 }
 
+/// What on this computer can be synced, each marked if it's synced already.
+#[tauri::command]
+async fn share_candidates() -> Result<serde_json::Value, String> {
+    match ask(Request::Share).await? {
+        Response::Share { candidates } => Ok(candidates),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+/// Start (`synced: true`) or stop syncing items. Stopping never uninstalls anything.
+#[tauri::command]
+async fn set_synced(items: Vec<slipstra_core::Item>, synced: bool) -> Result<(), String> {
+    let items = items
+        .into_iter()
+        .map(|mut i| {
+            i.deleted = !synced;
+            i
+        })
+        .collect();
+    ask(Request::Edit { items }).await.map(drop)
+}
+
 #[tauri::command]
 async fn agent_status() -> String {
     status_text().await
@@ -164,7 +186,9 @@ pub fn run() {
             approve_device,
             revoke_device,
             recover,
-            sign_out
+            sign_out,
+            share_candidates,
+            set_synced
         ])
         .setup(|app| {
             let status = MenuItem::with_id(app, "status", "Checking agent…", false, None::<&str>)?;

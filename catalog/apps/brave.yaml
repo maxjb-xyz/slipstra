@@ -1,5 +1,6 @@
 id: brave
 name: Brave
+aliases: ["Brave Browser"]
 packages:
   winget: Brave.Brave
   brew_cask: brave-browser

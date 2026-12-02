@@ -330,6 +330,21 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             sync::apply(state.clone(), all, "desktop").await;
             Response::Ok
         }
+        Request::Share => {
+            let report = match tokio::task::spawn_blocking(slipstra_scan::scan).await {
+                Ok(r) => r,
+                Err(e) => return error(e),
+            };
+            let mut candidates =
+                slipstra_scan::share::candidates(&report, &slipstra_catalog::builtin());
+            if let Some(rt) = state.sync.lock().await.as_ref() {
+                let r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+                slipstra_scan::share::mark_synced(&mut candidates, r.items());
+            }
+            Response::Share {
+                candidates: to_value(&candidates),
+            }
+        }
         Request::SyncStatus => match state.sync.lock().await.as_ref() {
             Some(rt) => {
                 let items = rt

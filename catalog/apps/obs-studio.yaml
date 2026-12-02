@@ -1,5 +1,6 @@
 id: obs-studio
 name: OBS Studio
+aliases: ["OBS"]
 packages:
   winget: OBSProject.OBSStudio
   brew_cask: obs

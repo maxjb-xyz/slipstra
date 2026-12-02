@@ -13,6 +13,16 @@ The agent keeps a local **replica** of the profile: every item on every scope la
 - **Apply**: when the merged profile changes, the agent applies this computer's effective view through the engine (source `sync`). Each change gets snapshots and a Timeline entry, like any other apply.
 - **Reconnect**: backoff from 1 s to 60 s. A 401/403 (pending or revoked device) waits 60 s. The agent starts sync once the computer is approved and holds the profile key, and stops it on sign-out.
 
+## Sharing this computer's setup
+
+`Share` turns a scan into candidates, and choosing one is an ordinary edit:
+
+- **Apps** that match the catalog (by name or alias) and have a package Slipstra can install on this OS: `app:<catalog id>`, scoped to this OS.
+- **Light or dark mode**: `look:dark-mode`, everywhere.
+- **Chrome extensions** installed from the Web Store: `extension:chrome:<id>`, everywhere. They're added through Chrome's external extensions (a JSON file on macOS, an `HKCU` key on Windows); Chrome installs them on its next start and asks the person to turn them on. Linux needs a system folder, so it waits for the elevated helper.
+
+Stopping an item marks it deleted. Like every removal, it stops syncing and never uninstalls.
+
 ## Known gaps
 
 - Undoing a synced change holds only until the next synced change arrives, which re-applies the profile. A "keep this computer as it is" override (device-scoped item or `excludedOn`) is the real fix and comes with the overrides UI.

@@ -67,6 +67,8 @@ pub enum Request {
     },
     /// Sync connection state and the synced profile.
     SyncStatus,
+    /// What on this computer can be synced, each marked if it's synced already.
+    Share,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +109,10 @@ pub enum Response {
     Sync {
         status: serde_json::Value,
         items: serde_json::Value,
+    },
+    /// `slipstra_scan::share::Candidate` list.
+    Share {
+        candidates: serde_json::Value,
     },
     Ok,
     Error {
