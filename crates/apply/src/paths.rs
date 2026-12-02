@@ -95,7 +95,8 @@ mod tool_dir_tests {
     #[test]
     fn tool_dirs_are_added_once_after_the_path() {
         let home = PathBuf::from("/home/u");
-        let first = with_tool_dirs(Some("/usr/bin:/bin".as_ref()), Some(&home));
+        let start = std::env::join_paths(["/usr/bin", "/bin"]).unwrap();
+        let first = with_tool_dirs(Some(&start), Some(&home));
         let again = with_tool_dirs(Some(&first), Some(&home));
         assert_eq!(first, again);
         let dirs: Vec<PathBuf> = std::env::split_paths(&first).collect();

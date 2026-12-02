@@ -287,9 +287,11 @@ impl Packages {
         std::fs::create_dir_all(&dir)?;
         let pkg = dir.join("Homebrew.pkg");
         let path = pkg.display().to_string();
-        if path.contains(['"', '\\']) {
+        if path.contains('"') {
             return Err(failed("the temporary folder's path can't be used"));
         }
+        // As an AppleScript string: backslashes escaped.
+        let script_path = path.replace('\\', "\\\\");
         let result = (|| {
             self.shell.run_ok(
                 "curl",
@@ -299,7 +301,7 @@ impl Packages {
                 .run_ok("spctl", &["--assess", "--type", "install", &path])
                 .map_err(|_| failed("the Homebrew installer didn't pass Gatekeeper's check"))?;
             let script = format!(
-                "do shell script \"/usr/sbin/installer -pkg \" & quoted form of \"{path}\" & \" -target /\" with administrator privileges with prompt \"Slipstra is setting up Homebrew to install your apps.\""
+                "do shell script \"/usr/sbin/installer -pkg \" & quoted form of \"{script_path}\" & \" -target /\" with administrator privileges with prompt \"Slipstra is setting up Homebrew to install your apps.\""
             );
             self.shell
                 .run_ok("osascript", &["-e", &script])
