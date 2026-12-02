@@ -34,7 +34,7 @@ pub enum AccountError {
     Invalid(String),
     #[error("{0}")]
     Vault(#[from] slipstra_vault::VaultError),
-    #[error("keychain: {0}")]
+    #[error("saved keys: {0}")]
     Store(#[from] std::io::Error),
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),
