@@ -1,8 +1,10 @@
 //! App installs through each OS's package manager, using the catalog.
 //!
-//! Item id `app:<catalog id>`. Without admin rights the agent can use winget (Windows),
-//! Homebrew (macOS) and Flatpak per user (Linux). apt and snap need the elevated helper,
-//! which arrives in Phase 3, so those steps are skipped with a reason.
+//! Item id `app:<catalog id>`. Without admin rights the agent uses winget (Windows),
+//! Homebrew (macOS) and Flatpak per user (Linux). On Linux without Flatpak (or for an app
+//! with no Flatpak), apt and snap go through the elevated helper: `pkexec slipstra-agent
+//! helper install apt <catalog id>`, which shows the system's password prompt and only
+//! installs packages the catalog lists.
 //!
 //! Removing an app from a profile never uninstalls it; it only stops syncing it. An app is
 //! uninstalled only when undo reverses the install that Slipstra itself did.
@@ -24,6 +26,21 @@ pub enum Manager {
     BrewCask,
     Brew,
     Flatpak,
+    /// Through the elevated helper.
+    Apt,
+    /// Through the elevated helper.
+    Snap,
+}
+
+/// An apt or snap package name the helper will pass on: lowercase letters, digits and
+/// `.+-`, starting with a letter or digit.
+pub fn valid_system_package(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && chars
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '+' | '-'))
 }
 
 impl Manager {
@@ -32,14 +49,28 @@ impl Manager {
             Manager::Winget => "winget",
             Manager::BrewCask | Manager::Brew => "Homebrew",
             Manager::Flatpak => "Flatpak",
+            Manager::Apt => "apt",
+            Manager::Snap => "snap",
         }
     }
 
+    /// What has to be on this computer for the manager to work.
     fn program(self) -> &'static str {
         match self {
             Manager::Winget => "winget",
             Manager::BrewCask | Manager::Brew => "brew",
             Manager::Flatpak => "flatpak",
+            Manager::Apt => "apt-get",
+            Manager::Snap => "snap",
+        }
+    }
+
+    /// The program and arguments that tell whether `pkg` is installed.
+    fn query(self, pkg: &str) -> (&'static str, Vec<&str>) {
+        match self {
+            Manager::Apt => ("dpkg-query", vec!["-W", "-f=${Status}", pkg]),
+            Manager::Snap => ("snap", vec!["list", pkg]),
+            m => (m.program(), m.is_installed_args(pkg)),
         }
     }
 
@@ -49,6 +80,7 @@ impl Manager {
             Manager::BrewCask => vec!["list", "--cask", pkg],
             Manager::Brew => vec!["list", "--formula", pkg],
             Manager::Flatpak => vec!["info", pkg],
+            Manager::Apt | Manager::Snap => vec![],
         }
     }
 
@@ -73,6 +105,7 @@ impl Manager {
                 "flathub",
                 pkg,
             ],
+            Manager::Apt | Manager::Snap => vec![],
         }
     }
 
@@ -82,6 +115,23 @@ impl Manager {
             Manager::BrewCask => vec!["uninstall", "--cask", pkg],
             Manager::Brew => vec!["uninstall", "--formula", pkg],
             Manager::Flatpak => vec!["uninstall", "--user", "-y", "--noninteractive", pkg],
+            Manager::Apt | Manager::Snap => vec![],
+        }
+    }
+
+    fn password_note(self) -> &'static str {
+        if self.helper_name().is_some() {
+            " (asks for your password)"
+        } else {
+            ""
+        }
+    }
+
+    fn helper_name(self) -> Option<&'static str> {
+        match self {
+            Manager::Apt => Some("apt"),
+            Manager::Snap => Some("snap"),
+            _ => None,
         }
     }
 }
@@ -90,11 +140,23 @@ pub struct Packages {
     os: Os,
     shell: Arc<dyn Shell>,
     catalog: BTreeMap<String, CatalogApp>,
+    /// The agent binary, whose `helper` subcommand installs system packages as root.
+    helper: Option<std::path::PathBuf>,
 }
 
 impl Packages {
     pub fn new(os: Os, shell: Arc<dyn Shell>, catalog: BTreeMap<String, CatalogApp>) -> Self {
-        Self { os, shell, catalog }
+        Self {
+            os,
+            shell,
+            catalog,
+            helper: None,
+        }
+    }
+
+    pub fn with_helper(mut self, helper: Option<std::path::PathBuf>) -> Self {
+        self.helper = helper;
+        self
     }
 
     fn app(&self, item: &Item) -> Option<&CatalogApp> {
@@ -111,7 +173,26 @@ impl Packages {
                 .clone()
                 .map(|id| (Manager::BrewCask, id))
                 .or_else(|| p.brew.clone().map(|id| (Manager::Brew, id))),
-            Os::Linux => p.flatpak.clone().map(|id| (Manager::Flatpak, id)),
+            Os::Linux => {
+                let flatpak = p.flatpak.clone().map(|id| (Manager::Flatpak, id));
+                let system = || {
+                    p.apt
+                        .clone()
+                        .filter(|_| self.shell.has("apt-get"))
+                        .map(|id| (Manager::Apt, id))
+                        .or_else(|| {
+                            p.snap
+                                .clone()
+                                .filter(|_| self.shell.has("snap"))
+                                .map(|id| (Manager::Snap, id))
+                        })
+                };
+                // Flatpak needs no password, so it's first when it's here.
+                match flatpak {
+                    Some(f) if self.shell.has("flatpak") => Some(f),
+                    f => system().filter(|_| self.helper.is_some()).or(f),
+                }
+            }
         }
     }
 
@@ -134,7 +215,10 @@ impl Packages {
         }
         let p = &app.packages;
         if self.os == Os::Linux && (p.apt.is_some() || p.snap.is_some()) {
-            Err(format!("{} needs admin rights to install here; that comes with the helper in a later update", app.name))
+            Err(format!(
+                "{} needs apt or snap, which this computer doesn't have",
+                app.name
+            ))
         } else {
             Err(format!("{} has no package for this OS yet", app.name))
         }
@@ -152,23 +236,39 @@ impl Packages {
     }
 
     fn installed(&self, m: Manager, pkg: &str) -> Result<bool> {
+        let (program, args) = m.query(pkg);
         let out = self
             .shell
-            .run(m.program(), &m.is_installed_args(pkg))
-            .map_err(|e| failed(format!("couldn't run {}: {e}", m.program())))?;
-        // winget exits 0 even with no match on some versions; it prints the id when found.
-        Ok(out.success && (m != Manager::Winget || out.stdout.contains(pkg)))
+            .run(program, &args)
+            .map_err(|e| failed(format!("couldn't run {program}: {e}")))?;
+        Ok(out.success
+            && match m {
+                // winget exits 0 even with no match on some versions; it prints the id when found.
+                Manager::Winget => out.stdout.contains(pkg),
+                Manager::Apt => out.stdout.contains("install ok installed"),
+                _ => true,
+            })
     }
 
-    fn install(&self, m: Manager, pkg: &str) -> Result<()> {
+    /// Run `install` or `remove` for the item's app: directly, or through the helper.
+    fn change(&self, item: &Item, m: Manager, pkg: &str, install: bool) -> Result<()> {
+        let Some(manager) = m.helper_name() else {
+            let args = if install {
+                m.install_args(pkg)
+            } else {
+                m.uninstall_args(pkg)
+            };
+            return self.shell.run_ok(m.program(), &args).map(drop);
+        };
+        let helper = self
+            .helper
+            .as_ref()
+            .ok_or_else(|| failed("the admin helper isn't available"))?;
+        let app = self.target(item).map_err(failed)?;
+        let exe = helper.display().to_string();
+        let action = if install { "install" } else { "remove" };
         self.shell
-            .run_ok(m.program(), &m.install_args(pkg))
-            .map(drop)
-    }
-
-    fn uninstall(&self, m: Manager, pkg: &str) -> Result<()> {
-        self.shell
-            .run_ok(m.program(), &m.uninstall_args(pkg))
+            .run_ok("pkexec", &[&exe, "helper", action, manager, &app.id])
             .map(drop)
     }
 }
@@ -190,10 +290,13 @@ impl Applier for Packages {
             return format!("stop syncing {name} (stays installed)");
         }
         match (self.target(item), self.choose(item)) {
-            (Ok(t), Ok((m, _))) if t.name != name => {
-                format!("install {} instead of {name}, with {}", t.name, m.label())
-            }
-            (_, Ok((m, _))) => format!("install {name} with {}", m.label()),
+            (Ok(t), Ok((m, _))) if t.name != name => format!(
+                "install {} instead of {name}, with {}{}",
+                t.name,
+                m.label(),
+                m.password_note()
+            ),
+            (_, Ok((m, _))) => format!("install {name} with {}{}", m.label(), m.password_note()),
             _ => format!("install {name}"),
         }
     }
@@ -205,6 +308,9 @@ impl Applier for Packages {
         let (m, _) = self.choose(item)?;
         if !self.shell.has(m.program()) {
             return Err(format!("{} isn't installed on this computer", m.label()));
+        }
+        if m.helper_name().is_some() && !self.shell.has("pkexec") {
+            return Err("installing this needs admin rights, and pkexec isn't here".into());
         }
         Ok(())
     }
@@ -222,7 +328,7 @@ impl Applier for Packages {
         if self.installed(m, &pkg)? {
             return Ok(());
         }
-        self.install(m, &pkg)
+        self.change(item, m, &pkg, true)
     }
 
     fn remove(&self, _item: &Item) -> Result<()> {
@@ -235,8 +341,8 @@ impl Applier for Packages {
         };
         let (m, pkg) = self.resolved(item)?;
         match (was, self.installed(m, &pkg)?) {
-            (false, true) => self.uninstall(m, &pkg),
-            (true, false) => self.install(m, &pkg),
+            (false, true) => self.change(item, m, &pkg, false),
+            (true, false) => self.change(item, m, &pkg, true),
             _ => Ok(()),
         }
     }

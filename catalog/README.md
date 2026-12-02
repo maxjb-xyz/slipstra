@@ -11,7 +11,7 @@ packages:
   flatpak: com.visualstudio.code
 ```
 
-Supported package keys: `winget`, `brew`, `brew_cask`, `flatpak`, `apt`, `snap`. Apps with no package on an OS are offered as a manual choice during Move.
+Supported package keys: `winget`, `brew`, `brew_cask`, `flatpak`, `apt`, `snap`. On Linux, Flatpak is used first; `apt` and `snap` install through the elevated helper, which asks for the person's password. Apps with no package on an OS are offered as a manual choice during Move.
 
 Two optional keys carry an app across systems:
 

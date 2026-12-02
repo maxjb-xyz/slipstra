@@ -4,6 +4,7 @@ packages:
   winget: Neovim.Neovim
   brew: neovim
   flatpak: io.neovim.nvim
+  apt: neovim
 configs:
   - file: init.lua
     windows: AppData/Local/nvim/init.lua

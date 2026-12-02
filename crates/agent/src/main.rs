@@ -4,6 +4,7 @@
 mod clipboard;
 mod deploy;
 mod files;
+mod helper;
 mod moving;
 mod saves;
 mod service;
@@ -38,6 +39,17 @@ enum Command {
     /// Make this copy the running agent: stop the running one gracefully, copy this one to
     /// the data folder and start it at login. The desktop app runs this after an update.
     Deploy,
+    /// Install or remove a catalog app's system package as root. The agent runs this
+    /// through pkexec; it isn't meant to be run by hand.
+    #[command(hide = true)]
+    Helper {
+        /// `install` or `remove`.
+        action: String,
+        /// `apt` or `snap`.
+        manager: String,
+        /// The catalog app id.
+        app: String,
+    },
 }
 
 #[tokio::main]
@@ -55,6 +67,11 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Deploy => deploy::run().await,
+        Command::Helper {
+            action,
+            manager,
+            app,
+        } => helper::run(&action, &manager, &app),
     }
 }
 

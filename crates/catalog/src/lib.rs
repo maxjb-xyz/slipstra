@@ -236,6 +236,17 @@ pub fn parse(file: &str, text: &str) -> Result<CatalogApp, CatalogError> {
     if app.packages.is_empty() {
         return Err(invalid("needs at least one package"));
     }
+    let system = [&app.packages.apt, &app.packages.snap];
+    if !system.iter().filter_map(|p| p.as_deref()).all(|p| {
+        let mut c = p.chars();
+        c.next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && c.all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '+' | '-')
+            })
+    }) {
+        return Err(invalid("apt and snap packages must be plain package names"));
+    }
     if app.packages.brew.is_some() && app.packages.brew_cask.is_some() {
         return Err(invalid("use either brew or brew_cask, not both"));
     }

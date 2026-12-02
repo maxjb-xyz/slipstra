@@ -902,3 +902,40 @@ fn game_saves_merge_into_the_folder_wait_for_the_game_and_undo() {
     assert_eq!(std::fs::read(dir.join("SaveGameInfo")).unwrap(), b"old");
     assert_eq!(std::fs::read(dir.join("Farm_2/Farm_2")).unwrap(), b"mine");
 }
+
+#[test]
+fn system_packages_go_through_the_elevated_helper() {
+    let shell = Arc::new(FakeShell::default());
+    shell.answer("dpkg-query -W -f=${Status} git", false, "");
+    let git = item("app:git", Category::App, json!({}));
+    let p = Packages::new(Os::Linux, shell.clone(), catalog())
+        .with_helper(Some(PathBuf::from("/opt/slipstra/slipstra-agent")));
+    assert_eq!(
+        p.describe(&Action::Add, &git),
+        "install Git with apt (asks for your password)"
+    );
+    let before = p.capture(&git).unwrap();
+    p.apply(&git).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"pkexec /opt/slipstra/slipstra-agent helper install apt git".into()));
+    shell.answer(
+        "dpkg-query -W -f=${Status} git",
+        true,
+        "install ok installed",
+    );
+    p.restore(&git, &before).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"pkexec /opt/slipstra/slipstra-agent helper remove apt git".into()));
+
+    // Flatpak needs no password, so it wins when the app has one.
+    let vscode = item("app:vscode", Category::App, json!({}));
+    assert_eq!(
+        p.describe(&Action::Add, &vscode),
+        "install Visual Studio Code with Flatpak"
+    );
+    // Without the helper (a development build), there's no way to install Git here.
+    let bare = Packages::new(Os::Linux, shell, catalog());
+    assert!(bare.check(&Action::Add, &git).is_err());
+}

@@ -52,7 +52,13 @@ pub fn builtin(
             shell.clone(),
             crate::paths::home(),
         )),
-        Box::new(package::Packages::new(os, shell, catalog)),
+        Box::new(package::Packages::new(os, shell, catalog).with_helper(
+            // The agent's own binary runs the elevated `helper` subcommand.
+            std::env::current_exe().ok().filter(|p| {
+                p.file_stem()
+                    .is_some_and(|s| s.to_string_lossy().starts_with("slipstra-agent"))
+            }),
+        )),
     ]
 }
 
