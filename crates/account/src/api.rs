@@ -166,54 +166,6 @@ impl Api {
         Ok(())
     }
 
-    /// Publish a setup page; answers `{ id, url }`.
-    pub async fn publish_setup(
-        &self,
-        token: &str,
-        body: &serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        self.send(
-            self.http
-                .post(self.url("/v1/setups"))
-                .bearer_auth(token)
-                .json(body),
-        )
-        .await
-    }
-
-    /// The setups this account published, with their items.
-    pub async fn my_setups(&self, token: &str) -> Result<serde_json::Value> {
-        self.send(
-            self.http
-                .get(self.url("/v1/setups/mine"))
-                .bearer_auth(token),
-        )
-        .await
-    }
-
-    pub async fn delete_setup(&self, token: &str, id: &str) -> Result<()> {
-        let _: serde_json::Value = self
-            .send(
-                self.http
-                    .delete(self.url(&format!("/v1/setups/{id}")))
-                    .bearer_auth(token),
-            )
-            .await?;
-        Ok(())
-    }
-
-    /// Discover: published setups, newest first, matching `query` in the title.
-    pub async fn discover(&self, query: &str) -> Result<serde_json::Value> {
-        self.send(self.http.get(self.url("/v1/setups")).query(&[("q", query)]))
-            .await
-    }
-
-    /// One published setup with its items. Needs no sign-in.
-    pub async fn setup(&self, id: &str) -> Result<serde_json::Value> {
-        self.send(self.http.get(self.url(&format!("/v1/setups/{id}"))))
-            .await
-    }
-
     pub async fn put_blob(&self, token: &str, kind: &str, id: &str, sealed: Vec<u8>) -> Result<()> {
         let _: serde_json::Value = self
             .send(

@@ -34,12 +34,6 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M4 20h16" />
     </>
   ),
-  compass: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="m15.5 8.5-2 5-5 2 2-5z" />
-    </>
-  ),
   clipboard: (
     <>
       <rect x="5" y="4" width="14" height="17" rx="2" />

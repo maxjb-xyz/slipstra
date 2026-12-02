@@ -188,27 +188,6 @@ impl Account {
         Ok(vault.open_blob(id, &sealed)?)
     }
 
-    /// The API this computer signed in to, if any.
-    pub fn api_url(&self) -> Option<String> {
-        self.state().ok().flatten().map(|s| s.api_url)
-    }
-
-    /// Publish a setup page from this computer; answers `{ id, url }`.
-    pub async fn publish_setup(&self, body: &serde_json::Value) -> Result<serde_json::Value> {
-        let (_, token, api) = self.signed_in()?;
-        api.publish_setup(&token, body).await
-    }
-
-    pub async fn my_setups(&self) -> Result<serde_json::Value> {
-        let (_, token, api) = self.signed_in()?;
-        api.my_setups(&token).await
-    }
-
-    pub async fn delete_setup(&self, id: &str) -> Result<()> {
-        let (_, token, api) = self.signed_in()?;
-        api.delete_setup(&token, id).await
-    }
-
     /// Step 1: email a code.
     pub async fn start_sign_in(api_url: &str, email: &str) -> Result<()> {
         Api::new(api_url).start(email).await
