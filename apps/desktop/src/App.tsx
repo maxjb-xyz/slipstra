@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Clipboard } from "./pages/Clipboard";
 import { Computers, SignInFirst } from "./pages/Devices";
-import { Discover } from "./pages/Discover";
 import { Home } from "./pages/Home";
 import { Move, useMove } from "./pages/Move";
 import { MySetup } from "./pages/MySetup";
@@ -20,7 +19,6 @@ export type Page =
   | "Timeline"
   | "Clipboard"
   | "Updates"
-  | "Discover"
   | "Settings";
 
 const NAV: { page: Page; icon: string }[] = [
@@ -31,7 +29,6 @@ const NAV: { page: Page; icon: string }[] = [
   { page: "Timeline", icon: "clock" },
   { page: "Clipboard", icon: "clipboard" },
   { page: "Updates", icon: "download" },
-  { page: "Discover", icon: "compass" },
 ];
 
 /** What several pages show: the account, the computers, the synced items and app updates. */
@@ -187,8 +184,6 @@ function Route({
       return gate(<Clipboard />, "Clipboard");
     case "Updates":
       return <Updates shared={shared} />;
-    case "Discover":
-      return <Discover shared={shared} />;
     case "Settings":
       return <Settings shared={shared} />;
     default:

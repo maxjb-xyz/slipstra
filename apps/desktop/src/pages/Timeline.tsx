@@ -10,7 +10,6 @@ export const SOURCE_LABEL: Record<string, string> = {
   sync: "sync",
   move: "move",
   update: "app update",
-  setup: "shared setup",
   undo: "undo",
 };
 
@@ -32,7 +31,6 @@ export function entryTitle(e: TimelineEntry): string {
   if (e.kind === "rolled_back") return "Change put back";
   if (e.source === "update") return "App updated";
   if (e.source === "move") return "Moved to this computer";
-  if (e.source === "setup") return "Shared setup tried";
   const done = e.steps.filter((s) => s.outcome.status !== "skipped");
   const cats = new Set(done.map((s) => s.item.category));
   const verb = e.source === "sync" ? "synced" : "changed";
