@@ -165,4 +165,47 @@ impl Api {
             .await?;
         Ok(())
     }
+
+    pub async fn put_blob(&self, token: &str, kind: &str, id: &str, sealed: Vec<u8>) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.http
+                    .put(self.url(&format!("/v1/blobs/{kind}/{id}")))
+                    .bearer_auth(token)
+                    .timeout(std::time::Duration::from_secs(120))
+                    .header("Content-Type", "application/octet-stream")
+                    .body(sealed),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn get_blob(&self, token: &str, kind: &str, id: &str) -> Result<Vec<u8>> {
+        let res = self
+            .http
+            .get(self.url(&format!("/v1/blobs/{kind}/{id}")))
+            .bearer_auth(token)
+            .timeout(std::time::Duration::from_secs(120))
+            .send()
+            .await
+            .map_err(|e| AccountError::Network(e.to_string()))?;
+        if res.status().is_success() {
+            return res
+                .bytes()
+                .await
+                .map(|b| b.to_vec())
+                .map_err(|e| AccountError::Network(e.to_string()));
+        }
+        let status = res.status().as_u16();
+        let body: serde_json::Value = res.json().await.unwrap_or_default();
+        let message = body
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or("unexpected response")
+            .to_string();
+        Err(match status {
+            401 => AccountError::SignedOut(message),
+            _ => AccountError::Server(message),
+        })
+    }
 }

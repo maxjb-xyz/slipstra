@@ -74,6 +74,26 @@ pub enum Request {
         item_ids: Vec<String>,
         skip: bool,
     },
+    /// Clipboard history, newest first, and whether clipboard sync is on.
+    Clipboard {
+        limit: Option<usize>,
+    },
+    /// Turn clipboard sync on or off on every computer.
+    ClipboardSync {
+        enabled: bool,
+    },
+    /// Put a history entry back on this computer's clipboard.
+    ClipboardCopy {
+        id: String,
+    },
+    /// An image entry's picture.
+    ClipboardImage {
+        id: String,
+    },
+    /// Delete history entries everywhere; an empty list deletes them all.
+    ClipboardDelete {
+        ids: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,6 +137,17 @@ pub enum Response {
         /// This computer's id in device-scoped items.
         #[serde(default)]
         device_id: String,
+    },
+    Clipboard {
+        enabled: bool,
+        /// Whether this computer's clipboard can be watched.
+        available: bool,
+        /// History items, newest first.
+        entries: serde_json::Value,
+    },
+    /// A PNG, base64.
+    Image {
+        png_base64: String,
     },
     /// `slipstra_scan::share::Candidate` list.
     Share {

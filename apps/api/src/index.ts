@@ -18,6 +18,7 @@ import {
   VerifierBody,
   VerifyBody,
 } from "./auth";
+import { blobKey, MAX_BLOB_BYTES } from "./blobs";
 
 export { SyncHub } from "./sync-hub";
 
@@ -45,7 +46,7 @@ type Ctx = Context<{ Bindings: Env }>;
 
 const app = new Hono<{ Bindings: Env }>();
 
-const error = (c: Ctx, status: 400 | 401 | 403 | 404 | 409 | 429 | 502, message: string) =>
+const error = (c: Ctx, status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 502, message: string) =>
   c.json({ error: message }, status);
 
 async function body<T extends z.ZodTypeAny>(c: Ctx, schema: T): Promise<z.infer<T> | string> {
@@ -261,6 +262,34 @@ app.post("/v1/devices/:id/revoke", async (c) => {
   const hub = c.env.SYNC_HUB.get(c.env.SYNC_HUB.idFromName(d.account_id));
   await hub.fetch(`https://hub/disconnect?device=${encodeURIComponent(id)}`, { method: "POST" });
   return c.json({ status: "revoked" });
+});
+
+/** Upload an encrypted blob. The same id always holds the same content, so a repeat is a no-op. */
+app.put("/v1/blobs/:kind/:id", async (c) => {
+  const d = await approved(c);
+  if (d instanceof Response) return d;
+  const key = blobKey(c.req.param("kind"), d.account_id, c.req.param("id"));
+  if (!key) return error(c, 400, "bad blob kind or id");
+  const size = Number(c.req.header("Content-Length") ?? Number.NaN);
+  if (!Number.isFinite(size) || size <= 0) return error(c, 400, "Content-Length is required");
+  if (size > MAX_BLOB_BYTES) return error(c, 413, "that's too big to sync");
+  if (await c.env.BLOBS.head(key)) return c.json({ ok: true });
+  const bytes = await c.req.arrayBuffer();
+  if (bytes.byteLength !== size || bytes.byteLength > MAX_BLOB_BYTES) {
+    return error(c, 400, "the upload was cut short");
+  }
+  await c.env.BLOBS.put(key, bytes);
+  return c.json({ ok: true });
+});
+
+app.get("/v1/blobs/:kind/:id", async (c) => {
+  const d = await approved(c);
+  if (d instanceof Response) return d;
+  const key = blobKey(c.req.param("kind"), d.account_id, c.req.param("id"));
+  if (!key) return error(c, 400, "bad blob kind or id");
+  const obj = await c.env.BLOBS.get(key);
+  if (!obj) return error(c, 404, "no such blob, or it expired");
+  return new Response(obj.body, { headers: { "Content-Type": "application/octet-stream" } });
 });
 
 /** Sync WebSocket for an approved device. The hub trusts the device id set here. */

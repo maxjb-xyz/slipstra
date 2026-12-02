@@ -170,6 +170,24 @@ impl Account {
         Ok(self.secrets.get(DEVICE_TOKEN)?)
     }
 
+    /// Encrypt and upload a blob of `kind` (e.g. "clip"); returns its id.
+    pub async fn upload_blob(&self, kind: &str, content: &[u8]) -> Result<String> {
+        let (_, token, api) = self.signed_in()?;
+        let vault = self.vault()?.ok_or(AccountError::NotSignedIn)?;
+        let id = vault.blob_id(content);
+        let sealed = vault.seal_blob(&id, content);
+        api.put_blob(&token, kind, &id, sealed).await?;
+        Ok(id)
+    }
+
+    /// Download and decrypt a blob, checking it's the content its id names.
+    pub async fn download_blob(&self, kind: &str, id: &str) -> Result<Vec<u8>> {
+        let (_, token, api) = self.signed_in()?;
+        let vault = self.vault()?.ok_or(AccountError::NotSignedIn)?;
+        let sealed = api.get_blob(&token, kind, id).await?;
+        Ok(vault.open_blob(id, &sealed)?)
+    }
+
     /// Step 1: email a code.
     pub async fn start_sign_in(api_url: &str, email: &str) -> Result<()> {
         Api::new(api_url).start(email).await

@@ -40,6 +40,7 @@ pub enum Category {
     Font,
     Wifi,
     GameSave,
+    Clipboard,
 }
 
 /// Override layer. A value on a narrower layer wins on the machines it covers.

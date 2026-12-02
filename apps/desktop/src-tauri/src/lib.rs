@@ -165,6 +165,46 @@ async fn skip_items(item_ids: Vec<String>, skip: bool) -> Result<(), String> {
     ask(Request::Skip { item_ids, skip }).await.map(drop)
 }
 
+/// Clipboard history, newest first, and whether clipboard sync is on.
+#[tauri::command]
+async fn clipboard() -> Result<serde_json::Value, String> {
+    match ask(Request::Clipboard { limit: None }).await? {
+        Response::Clipboard {
+            enabled,
+            available,
+            entries,
+        } => Ok(
+            serde_json::json!({ "enabled": enabled, "available": available, "entries": entries }),
+        ),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+#[tauri::command]
+async fn clipboard_sync(enabled: bool) -> Result<(), String> {
+    ask(Request::ClipboardSync { enabled }).await.map(drop)
+}
+
+#[tauri::command]
+async fn clipboard_copy(id: String) -> Result<(), String> {
+    ask(Request::ClipboardCopy { id }).await.map(drop)
+}
+
+/// An image entry's picture as a data URL.
+#[tauri::command]
+async fn clipboard_image(id: String) -> Result<String, String> {
+    match ask(Request::ClipboardImage { id }).await? {
+        Response::Image { png_base64 } => Ok(format!("data:image/png;base64,{png_base64}")),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+/// Delete entries on every computer; an empty list deletes them all.
+#[tauri::command]
+async fn clipboard_delete(ids: Vec<String>) -> Result<(), String> {
+    ask(Request::ClipboardDelete { ids }).await.map(drop)
+}
+
 #[tauri::command]
 async fn agent_status() -> String {
     status_text().await
@@ -209,7 +249,12 @@ pub fn run() {
             share_candidates,
             set_synced,
             synced_items,
-            skip_items
+            skip_items,
+            clipboard,
+            clipboard_sync,
+            clipboard_copy,
+            clipboard_image,
+            clipboard_delete
         ])
         .setup(|app| {
             let status = MenuItem::with_id(app, "status", "Checking agent…", false, None::<&str>)?;

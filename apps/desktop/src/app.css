@@ -266,3 +266,28 @@ input[type="checkbox"] {
 .list.share li label {
   cursor: pointer;
 }
+
+.clip {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.clip-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 4.5em;
+  overflow: hidden;
+}
+
+.list.devices li .row {
+  margin-top: 0;
+}
+
+.clip-image {
+  max-width: 320px;
+  max-height: 180px;
+  border-radius: 6px;
+  border: 1px solid var(--sl-hairline);
+  object-fit: contain;
+}

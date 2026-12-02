@@ -6,24 +6,25 @@ Slipstra keeps your apps, settings, extensions, look, files and developer enviro
 
 ## Repository layout
 
-| Path              | What it is                                                            |
-| ----------------- | --------------------------------------------------------------------- |
-| `crates/core`     | Profile model, hybrid logical clocks, override layers, plans          |
-| `crates/scan`     | Per-OS scanners                                                       |
-| `crates/ipc`      | Local API between the agent and its clients                           |
-| `crates/agent`    | `slipstra-agent`, the always-on background service                    |
-| `crates/cli`      | `slipstra` command-line tool                                          |
-| `crates/catalog`  | Loads and validates the cross-OS app catalog                          |
-| `crates/vault`    | Personal vault: item encryption, item keys, device approval, recovery |
-| `crates/account`  | Sign-in, device approval and key storage on the device                |
-| `crates/sync`     | Sync client: local replica, merge, encrypted push and pull            |
-| `crates/apply`    | Apply engine: dry run, snapshots, rollback, Timeline, undo            |
-| `apps/desktop`    | Desktop app (Tauri 2, React)                                          |
-| `apps/api`        | Cloudflare Worker API and the per-account `SyncHub` Durable Object    |
-| `packages/schema` | Profile JSON Schema (source of truth) and TypeScript types            |
-| `packages/ui`     | Design tokens and shared UI                                           |
-| `catalog`         | Cross-OS app mapping data                                             |
-| `docs/adr`        | Architecture decisions                                                |
+| Path               | What it is                                                            |
+| ------------------ | --------------------------------------------------------------------- |
+| `crates/core`      | Profile model, hybrid logical clocks, override layers, plans          |
+| `crates/scan`      | Per-OS scanners                                                       |
+| `crates/ipc`       | Local API between the agent and its clients                           |
+| `crates/agent`     | `slipstra-agent`, the always-on background service                    |
+| `crates/cli`       | `slipstra` command-line tool                                          |
+| `crates/catalog`   | Loads and validates the cross-OS app catalog                          |
+| `crates/vault`     | Personal vault: item encryption, item keys, device approval, recovery |
+| `crates/account`   | Sign-in, device approval and key storage on the device                |
+| `crates/sync`      | Sync client: local replica, merge, encrypted push and pull            |
+| `crates/clipboard` | Clipboard watching per OS and the clipboard history rules             |
+| `crates/apply`     | Apply engine: dry run, snapshots, rollback, Timeline, undo            |
+| `apps/desktop`     | Desktop app (Tauri 2, React)                                          |
+| `apps/api`         | Cloudflare Worker API and the per-account `SyncHub` Durable Object    |
+| `packages/schema`  | Profile JSON Schema (source of truth) and TypeScript types            |
+| `packages/ui`      | Design tokens and shared UI                                           |
+| `catalog`          | Cross-OS app mapping data                                             |
+| `docs/adr`         | Architecture decisions                                                |
 
 ## Development
 
@@ -45,6 +46,7 @@ cargo run -p slipstra-cli -- timeline
 cargo run -p slipstra-cli -- undo
 cargo run -p slipstra-cli -- signin you@example.com   # then: account, devices, approve <id>, recover, signout
 cargo run -p slipstra-cli -- edit items.json     # change synced items; applied here and on your other computers
+cargo run -p slipstra-cli -- clipboard on         # clipboard history (text and images) between your computers (off by default); `clipboard`, `copy 2`, `clear`
 cargo run -p slipstra-cli -- skip dev:note        # keep this computer as it is for an item; `resume` syncs it here again
 cargo run -p slipstra-cli -- share               # what on this computer can be synced; `share --all`, `share <id>`, `share --stop <id>`
 cargo run -p slipstra-cli -- sync

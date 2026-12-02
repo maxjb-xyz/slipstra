@@ -1,6 +1,7 @@
 //! `slipstra-agent`: the always-on, user-level background service. It serves the local API
 //! the desktop app and CLI use, and owns the apply engine and its Timeline.
 
+mod clipboard;
 mod service;
 mod sync;
 
@@ -70,7 +71,9 @@ async fn run() -> anyhow::Result<()> {
         engine: Mutex::new(engine),
         ctx,
         account,
+        clip: clipboard::Handle::new(&data_dir),
     });
+    clipboard::spawn(state.clone());
     // Start sync when signed in, and keep checking: a computer waiting for approval picks
     // up its key and starts syncing on its own.
     tokio::spawn({
@@ -145,6 +148,7 @@ pub struct State {
     pub engine: Mutex<Engine>,
     pub ctx: DeviceContext,
     pub account: Account,
+    pub clip: clipboard::Handle,
 }
 
 async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
@@ -185,6 +189,14 @@ fn ok<E: std::fmt::Display>(r: Result<(), E>) -> Response {
         Ok(()) => Response::Ok,
         Err(e) => error(e),
     }
+}
+
+/// A live clipboard history entry by id.
+async fn clip_entry(state: &State, id: &str) -> Option<slipstra_core::Item> {
+    let guard = state.sync.lock().await;
+    let rt = guard.as_ref()?;
+    let r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+    r.items().iter().find(|i| i.id == id && !i.deleted).cloned()
 }
 
 fn to_value<T: serde::Serialize>(v: &T) -> serde_json::Value {
@@ -386,6 +398,87 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
                 }
             }
             resp
+        }
+        Request::Clipboard { limit } => {
+            let available = state
+                .clip
+                .available
+                .load(std::sync::atomic::Ordering::Relaxed);
+            match state.sync.lock().await.as_ref() {
+                Some(rt) => {
+                    let r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+                    let entries: Vec<&slipstra_core::Item> = slipstra_clipboard::history(r.items())
+                        .into_iter()
+                        .take(limit.unwrap_or(slipstra_clipboard::MAX_ENTRIES))
+                        .collect();
+                    Response::Clipboard {
+                        enabled: slipstra_clipboard::enabled(r.items()),
+                        available,
+                        entries: to_value(&entries),
+                    }
+                }
+                None => Response::Clipboard {
+                    enabled: false,
+                    available,
+                    entries: serde_json::Value::Array(vec![]),
+                },
+            }
+        }
+        Request::ClipboardSync { enabled } => {
+            let guard = state.sync.lock().await;
+            let Some(rt) = guard.as_ref() else {
+                return error("sign in and approve this computer to sync");
+            };
+            let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+            r.edit(vec![slipstra_clipboard::setting(enabled)]);
+            if let Err(e) = r.save() {
+                return error(e);
+            }
+            rt.wake.notify_one();
+            Response::Ok
+        }
+        Request::ClipboardCopy { id } => match clip_entry(&state, &id).await {
+            Some(entry) => match clipboard::content(&state, &entry).await {
+                Ok(c) => ok(state.clip.set(c)),
+                Err(e) => error(e),
+            },
+            None => error(format!("{id} isn't in the clipboard history")),
+        },
+        Request::ClipboardImage { id } => match clip_entry(&state, &id).await {
+            Some(entry) => match clipboard::content(&state, &entry).await {
+                Ok(slipstra_clipboard::Content::Image(img)) => Response::Image {
+                    png_base64: {
+                        use base64::Engine as _;
+                        base64::engine::general_purpose::STANDARD.encode(img.png)
+                    },
+                },
+                Ok(_) => error(format!("{id} isn't an image")),
+                Err(e) => error(e),
+            },
+            None => error(format!("{id} isn't in the clipboard history")),
+        },
+        Request::ClipboardDelete { ids } => {
+            let guard = state.sync.lock().await;
+            let Some(rt) = guard.as_ref() else {
+                return error("sign in and approve this computer to sync");
+            };
+            let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+            let gone: Vec<slipstra_core::Item> = slipstra_clipboard::history(r.items())
+                .into_iter()
+                .filter(|i| ids.is_empty() || ids.contains(&i.id))
+                .map(|i| slipstra_core::Item {
+                    deleted: true,
+                    value: serde_json::Map::new(),
+                    ..i.clone()
+                })
+                .collect();
+            r.edit(gone);
+            if let Err(e) = r.save() {
+                return error(e);
+            }
+            rt.wake.notify_one();
+            state.clip.tidy(r.items());
+            Response::Ok
         }
         Request::Skip { item_ids, skip } => match sync::skip(state, &item_ids, skip).await {
             Ok(()) => Response::Ok,

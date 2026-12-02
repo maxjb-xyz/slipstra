@@ -24,6 +24,7 @@ export const Category = z.enum([
   "font",
   "wifi",
   "game_save",
+  "clipboard",
 ]);
 export type Category = z.infer<typeof Category>;
 
