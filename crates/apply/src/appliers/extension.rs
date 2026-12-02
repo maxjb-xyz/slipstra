@@ -7,9 +7,13 @@
 //!   Extensions`;
 //! - Windows: a key under `HKCU\Software\Google\Chrome\Extensions`.
 //!
+//! - Linux: a `<id>.json` file in `/usr/share/google-chrome/extensions`, a system folder, so
+//!   the elevated helper writes it (`pkexec slipstra-agent helper add-extension chrome <id>`,
+//!   one password prompt). Only Chrome installed as a system package reads it: the Flathub
+//!   Chrome is sandboxed away from it, so those steps are skipped with the reason.
+//!
 //! Chrome installs the extension from the Web Store on its next start and asks the person
-//! to turn it on. On Linux Chrome only reads a system folder, which needs the elevated
-//! helper (Phase 3), so those steps are skipped.
+//! to turn it on.
 //!
 //! Removing the item from a profile leaves the extension installed: it only stops syncing.
 //! Undo takes away the entry Slipstra added.
@@ -27,16 +31,52 @@ use crate::{failed, Applier, Result};
 pub const PREFIX: &str = "extension:chrome:";
 const UPDATE_URL: &str = "https://clients2.google.com/service/update2/crx";
 const WIN_KEY: &str = r"HKCU\Software\Google\Chrome\Extensions";
+/// Where Chrome on Linux looks for external extensions.
+pub const LINUX_DIR: &str = "/usr/share/google-chrome/extensions";
 
 pub struct ChromeExtensions {
     os: Os,
     shell: Arc<dyn Shell>,
     home: Option<PathBuf>,
+    /// The agent binary, whose `helper` subcommand writes the system folder as root.
+    helper: Option<PathBuf>,
 }
 
 impl ChromeExtensions {
     pub fn new(os: Os, shell: Arc<dyn Shell>, home: Option<PathBuf>) -> Self {
-        Self { os, shell, home }
+        Self {
+            os,
+            shell,
+            home,
+            helper: None,
+        }
+    }
+
+    pub fn with_helper(mut self, helper: Option<PathBuf>) -> Self {
+        self.helper = helper;
+        self
+    }
+
+    /// Chrome installed as a system package, which reads [`LINUX_DIR`].
+    fn linux_chrome(&self) -> bool {
+        ["google-chrome-stable", "google-chrome"]
+            .iter()
+            .any(|p| self.shell.has(p))
+    }
+
+    fn run_helper(&self, action: &str, id: &str) -> Result<()> {
+        let helper = self
+            .helper
+            .as_ref()
+            .ok_or_else(|| failed("the admin helper isn't available"))?;
+        let exe = helper.display().to_string();
+        self.shell
+            .run_ok("pkexec", &[&exe, "helper", action, "chrome", id])
+            .map(drop)
+    }
+
+    fn linux_file(id: &str) -> PathBuf {
+        PathBuf::from(LINUX_DIR).join(format!("{id}.json"))
     }
 
     fn ext_id(item: &Item) -> Result<&str> {
@@ -95,7 +135,7 @@ impl ChromeExtensions {
                     ],
                 )
                 .map(drop),
-            Os::Linux => Err(failed(LINUX_SKIP)),
+            Os::Linux => self.run_helper("add-extension", id),
         }
     }
 
@@ -109,13 +149,12 @@ impl ChromeExtensions {
                 .shell
                 .run_ok("reg", &["delete", &Self::win_key(id), "/f"])
                 .map(drop),
-            Os::Linux => Ok(()),
+            Os::Linux => self.run_helper("remove-extension", id),
         }
     }
 }
 
-const LINUX_SKIP: &str =
-    "Chrome on Linux only takes extensions from a system folder, which needs admin rights";
+const LINUX_FLATPAK: &str = "Chrome from Flathub can't take extensions from outside its sandbox: sign in to Chrome to sync them";
 
 pub fn mac_entry() -> String {
     json!({ "external_update_url": UPDATE_URL }).to_string()
@@ -134,6 +173,9 @@ impl Applier for ChromeExtensions {
         let name = Self::name(item);
         match action {
             Action::Remove => format!("stop syncing the {name} Chrome extension (left installed)"),
+            _ if self.os == Os::Linux => format!(
+                "add the {name} extension to Chrome (asks for your password; Chrome asks you to turn it on)"
+            ),
             _ => format!("add the {name} extension to Chrome (Chrome asks you to turn it on)"),
         }
     }
@@ -144,7 +186,12 @@ impl Applier for ChromeExtensions {
         }
         Self::ext_id(item).map_err(|e| e.to_string())?;
         if self.os == Os::Linux {
-            return Err(LINUX_SKIP.into());
+            if !self.linux_chrome() {
+                return Err(LINUX_FLATPAK.into());
+            }
+            if self.helper.is_none() || !self.shell.has("pkexec") {
+                return Err("adding Chrome extensions on Linux needs admin rights, and the admin helper isn't here".into());
+            }
         }
         Ok(())
     }
@@ -164,7 +211,10 @@ impl Applier for ChromeExtensions {
                     .is_ok_and(|o| o.success);
                 json!({ "present": present })
             }
-            Os::Linux => json!({}),
+            Os::Linux => match std::fs::read_to_string(Self::linux_file(id)) {
+                Ok(text) => json!({ "file": text }),
+                Err(_) => json!({ "file": null }),
+            },
         })
     }
 
@@ -188,7 +238,11 @@ impl Applier for ChromeExtensions {
                 Some(false) => self.delete_entry(id),
                 _ => Ok(()),
             },
-            Os::Linux => Ok(()),
+            // A file that was already there is left as it was.
+            Os::Linux => match before.get("file") {
+                Some(Value::Null) => self.delete_entry(id),
+                _ => Ok(()),
+            },
         }
     }
 }
