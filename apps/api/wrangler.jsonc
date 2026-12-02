@@ -16,7 +16,7 @@
     {
       "binding": "DB",
       "database_name": "slipstra",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "fe2e72e4-0d57-4414-8e63-2bc52a3fc5a3",
       "migrations_dir": "migrations"
     }
   ],
@@ -24,6 +24,6 @@
   "vars": {
     "DEV_ALLOW_UNAUTHENTICATED": "false",
     "DEV_LOG_EMAIL_CODES": "false",
-    "EMAIL_FROM": "Slipstra <sign-in@slipstra.app>"
+    "EMAIL_FROM": "Slipstra <slipstra@mail.maxjb.com>"
   }
 }
