@@ -301,6 +301,11 @@ impl FakeShell {
 }
 
 impl Shell for FakeShell {
+    /// Every program is here unless it's listed in `missing`, whatever this computer has.
+    fn has(&self, program: &str) -> bool {
+        !self.missing.lock().unwrap().iter().any(|m| m == program)
+    }
+
     fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
         let cmd = format!("{program} {}", args.join(" "));
         self.calls.lock().unwrap().push(cmd.clone());
