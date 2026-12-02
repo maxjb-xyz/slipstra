@@ -6,3 +6,4 @@ packages:
   winget: Python.Python.3.13
   brew: python@3.13
   apt: python3
+  pacman: python

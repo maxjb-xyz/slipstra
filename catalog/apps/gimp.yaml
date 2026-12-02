@@ -6,3 +6,4 @@ packages:
   brew_cask: gimp
   flatpak: org.gimp.GIMP
   apt: gimp
+  pacman: gimp

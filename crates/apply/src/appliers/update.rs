@@ -285,7 +285,7 @@ impl Updates {
                 let out = self.shell.run("brew", &["list", "--versions", pkg]).ok()?;
                 out.stdout.split_whitespace().nth(1).map(str::to_string)
             }
-            Manager::Apt | Manager::Snap => None,
+            Manager::Apt | Manager::Snap | Manager::Pacman | Manager::Aur => None,
         }
     }
 
@@ -367,7 +367,9 @@ impl Applier for Updates {
                 "flatpak",
                 vec!["update", "--user", "-y", "--noninteractive", p],
             ),
-            Manager::Apt | Manager::Snap => return Err(failed("not updated here")),
+            Manager::Apt | Manager::Snap | Manager::Pacman | Manager::Aur => {
+                return Err(failed("not updated here"))
+            }
         };
         self.shell.run_ok(program, &args)?;
         if !self.opens(app, m, p)? {

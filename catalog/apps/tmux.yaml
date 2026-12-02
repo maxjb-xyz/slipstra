@@ -4,3 +4,4 @@ commands: [tmux]
 packages:
   brew: tmux
   apt: tmux
+  pacman: tmux

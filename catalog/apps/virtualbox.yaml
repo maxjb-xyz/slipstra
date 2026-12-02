@@ -4,3 +4,4 @@ aliases: ["Oracle VirtualBox", "Oracle VM VirtualBox"]
 packages:
   winget: Oracle.VirtualBox
   brew_cask: virtualbox
+  pacman: virtualbox

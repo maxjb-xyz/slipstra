@@ -5,3 +5,4 @@ packages:
   winget: junegunn.fzf
   brew: fzf
   apt: fzf
+  pacman: fzf

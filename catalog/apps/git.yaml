@@ -5,3 +5,4 @@ packages:
   winget: Git.Git
   brew: git
   apt: git
+  pacman: git

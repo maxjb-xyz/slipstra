@@ -3,3 +3,4 @@ name: JetBrains Toolbox
 packages:
   winget: JetBrains.Toolbox
   brew_cask: jetbrains-toolbox
+  aur: jetbrains-toolbox

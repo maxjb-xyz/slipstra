@@ -16,6 +16,10 @@ pub struct Packages {
     pub flatpak: Option<String>,
     pub apt: Option<String>,
     pub snap: Option<String>,
+    /// Arch Linux's own repositories.
+    pub pacman: Option<String>,
+    /// The Arch User Repository, built with paru or yay when one is installed.
+    pub aur: Option<String>,
 }
 
 impl Packages {
@@ -99,13 +103,20 @@ pub struct CatalogApp {
 }
 
 impl CatalogApp {
-    /// Whether the app has a package Slipstra can install on `os` without admin rights.
+    /// Whether the app has a package Slipstra can install on `os`. On Linux, any of the
+    /// package managers counts; which one this computer has is decided when installing.
     pub fn installable_on(&self, os: slipstra_core::Os) -> bool {
         let p = &self.packages;
         match os {
             slipstra_core::Os::Windows => p.winget.is_some(),
             slipstra_core::Os::Macos => p.brew_cask.is_some() || p.brew.is_some(),
-            slipstra_core::Os::Linux => p.flatpak.is_some(),
+            slipstra_core::Os::Linux => {
+                p.flatpak.is_some()
+                    || p.apt.is_some()
+                    || p.snap.is_some()
+                    || p.pacman.is_some()
+                    || p.aur.is_some()
+            }
         }
     }
 }

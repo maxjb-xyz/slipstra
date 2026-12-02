@@ -5,3 +5,4 @@ packages:
   winget: OpenJS.NodeJS.LTS
   brew: node
   apt: nodejs
+  pacman: nodejs

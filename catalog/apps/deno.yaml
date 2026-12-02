@@ -4,3 +4,4 @@ commands: [deno]
 packages:
   winget: DenoLand.Deno
   brew: deno
+  pacman: deno

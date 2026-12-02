@@ -43,9 +43,10 @@ enum Command {
     /// through pkexec; it isn't meant to be run by hand.
     #[command(hide = true)]
     Helper {
-        /// `install` or `remove`, or `add-extension` / `remove-extension` for `chrome`.
+        /// `install`, `remove` or `setup`, or `add-extension` / `remove-extension` for
+        /// `chrome`.
         action: String,
-        /// `apt` or `snap`, or `chrome`.
+        /// `apt`, `pacman` or `snap`, `flatpak` for `setup`, or `chrome`.
         manager: String,
         /// The catalog app id, or the Chrome extension id.
         app: String,

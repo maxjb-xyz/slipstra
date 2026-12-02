@@ -5,3 +5,4 @@ packages:
   winget: jqlang.jq
   brew: jq
   apt: jq
+  pacman: jq
