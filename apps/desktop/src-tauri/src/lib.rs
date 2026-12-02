@@ -146,6 +146,25 @@ async fn set_synced(items: Vec<slipstra_core::Item>, synced: bool) -> Result<(),
     ask(Request::Edit { items }).await.map(drop)
 }
 
+/// The synced profile and this computer's id in device-scoped items.
+#[tauri::command]
+async fn synced_items() -> Result<serde_json::Value, String> {
+    match ask(Request::SyncStatus).await? {
+        Response::Sync {
+            status,
+            items,
+            device_id,
+        } => Ok(serde_json::json!({ "status": status, "items": items, "deviceId": device_id })),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+/// Keep this computer as it is for these items (`skip: true`), or sync them here again.
+#[tauri::command]
+async fn skip_items(item_ids: Vec<String>, skip: bool) -> Result<(), String> {
+    ask(Request::Skip { item_ids, skip }).await.map(drop)
+}
+
 #[tauri::command]
 async fn agent_status() -> String {
     status_text().await
@@ -188,7 +207,9 @@ pub fn run() {
             recover,
             sign_out,
             share_candidates,
-            set_synced
+            set_synced,
+            synced_items,
+            skip_items
         ])
         .setup(|app| {
             let status = MenuItem::with_id(app, "status", "Checking agent…", false, None::<&str>)?;

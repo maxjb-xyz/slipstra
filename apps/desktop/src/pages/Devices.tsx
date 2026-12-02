@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import type { AccountState, DeviceSummary, ShareCandidate } from "../types";
+import type { AccountState, DeviceSummary, ShareCandidate, SyncedItems, SyncItem } from "../types";
 
 /** Sign in, wait for or give approval, and manage the computers on the account. */
 export function Devices() {
@@ -51,6 +51,7 @@ export function Devices() {
         <DeviceList account={account} onSignedOut={load} />
       )}
       {!recovery && account?.status === "approved" && account.hasVault && <WhatToSync />}
+      {!recovery && account?.status === "approved" && account.hasVault && <OnThisComputer />}
     </>
   );
 }
@@ -386,6 +387,75 @@ function WhatToSync() {
           Tick all
         </button>
       </div>
+    </section>
+  );
+}
+
+function itemName(item: SyncItem): string {
+  const name = item.value.name;
+  if (typeof name === "string") return name;
+  if (typeof item.value.path === "string") return item.value.path;
+  if (item.id === "look:dark-mode") return "Light or dark mode";
+  return item.id.replace(/^[a-z]+:/, "");
+}
+
+/** Synced items, with "keep this computer as it is" for each. */
+function OnThisComputer() {
+  const [data, setData] = useState<SyncedItems | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    invoke<SyncedItems>("synced_items").then(setData, (e) => setError(String(e)));
+  }, []);
+
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 5000);
+    return () => clearInterval(id);
+  }, [load]);
+
+  if (!data) return null;
+  const mine = (i: SyncItem) =>
+    i.scope.layer === "device" && i.scope.deviceId === data.deviceId && !i.deleted;
+  const shared = data.items.filter((i) => i.scope.layer !== "device" && !i.deleted);
+  const ids = [...new Set(shared.map((i) => i.id))];
+
+  async function setKept(id: string, skip: boolean) {
+    setError(null);
+    try {
+      await invoke("skip_items", { itemIds: [id], skip });
+      load();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2>On this computer</h2>
+      <p className="muted">
+        Keep this computer as it is for any item, and changes from your other computers stop
+        applying here. Undoing a synced change does this for you.
+      </p>
+      {ids.length === 0 && <p className="muted">Nothing is synced yet.</p>}
+      <ul className="list devices">
+        {ids.map((id) => {
+          const item = shared.find((i) => i.id === id) as SyncItem;
+          const kept = data.items.find((i) => i.id === id && mine(i));
+          return (
+            <li key={id}>
+              <div>
+                <strong>{itemName(item)}</strong>{" "}
+                <span className="muted">· {kept ? "kept as it is here" : "syncing"}</span>
+              </div>
+              <button type="button" className="btn-secondary" onClick={() => setKept(id, !kept)}>
+                {kept ? "Sync here again" : "Keep as it is"}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {error && <p className="error">{error}</p>}
     </section>
   );
 }

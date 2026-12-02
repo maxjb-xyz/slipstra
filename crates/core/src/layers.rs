@@ -27,10 +27,12 @@ impl DeviceContext {
 
 /// The items that should be present on `ctx`, one per id, sorted by id.
 ///
-/// Items switched to "Not on this computer" for this device and deleted items are left out.
+/// A deleted record drops out before the narrowest scope is picked, so deleting an OS or
+/// device override falls back to the broader value. Items switched to "Not on this
+/// computer" for this device (on the winning record) are left out.
 pub fn effective<'a>(items: &'a [Item], ctx: &DeviceContext) -> Vec<&'a Item> {
     let mut winners: BTreeMap<&str, &Item> = BTreeMap::new();
-    for item in items.iter().filter(|i| ctx.covers(&i.scope)) {
+    for item in items.iter().filter(|i| !i.deleted && ctx.covers(&i.scope)) {
         winners
             .entry(item.id.as_str())
             .and_modify(|cur| {
@@ -43,8 +45,48 @@ pub fn effective<'a>(items: &'a [Item], ctx: &DeviceContext) -> Vec<&'a Item> {
     }
     winners
         .into_values()
-        .filter(|i| !i.deleted && !i.excluded_on.contains(&ctx.device_id))
+        .filter(|i| !i.excluded_on.contains(&ctx.device_id))
         .collect()
+}
+
+/// A device-scoped record that keeps `item` off `device_id` without touching the shared
+/// record, so edits to the item elsewhere can't undo it. `skip: false` removes the override.
+pub fn skip_override(item: &Item, device_id: &str, skip: bool) -> Item {
+    Item {
+        id: item.id.clone(),
+        category: item.category,
+        scope: Scope::Device {
+            device_id: device_id.to_string(),
+        },
+        version: item.version.clone(),
+        deleted: !skip,
+        excluded_on: vec![device_id.to_string()],
+        children: None,
+        value: serde_json::Map::new(),
+    }
+}
+
+/// A device-scoped copy of `item` as it is on `device_id` now, so later changes from other
+/// computers don't replace it there. Removed with `skip_override(item, device_id, false)`.
+pub fn keep_override(item: &Item, device_id: &str) -> Item {
+    Item {
+        scope: Scope::Device {
+            device_id: device_id.to_string(),
+        },
+        deleted: false,
+        excluded_on: vec![],
+        ..item.clone()
+    }
+}
+
+/// Whether `items` hold a live "keep this computer as it is" override for `id` on `device_id`.
+pub fn is_skipped(items: &[Item], id: &str, device_id: &str) -> bool {
+    items.iter().any(|i| {
+        i.id == id
+            && !i.deleted
+            && matches!(&i.scope, Scope::Device { device_id: d } if d == device_id)
+            && i.excluded_on.iter().any(|d| d == device_id)
+    })
 }
 
 /// Merge a remote change set into local items. For each (id, scope), the newer version wins;
@@ -138,6 +180,47 @@ mod tests {
             os: Os::Linux,
         };
         assert_eq!(effective(&[a], &other).len(), 1);
+    }
+
+    #[test]
+    fn deleted_override_falls_back_and_skip_override_hides() {
+        let laptop = ctx(Os::Linux);
+        let base = item(
+            "look:dark-mode",
+            Scope::Everywhere,
+            "1764615600000-0000-a",
+            1,
+        );
+        let mut os = item(
+            "look:dark-mode",
+            Scope::Os { os: Os::Linux },
+            "1764615600001-0000-a",
+            2,
+        );
+        os.deleted = true;
+        let items = vec![base.clone(), os];
+        assert_eq!(effective(&items, &laptop)[0].value["v"], 1);
+
+        let mut items = vec![base.clone(), skip_override(&base, &laptop.device_id, true)];
+        assert!(effective(&items, &laptop).is_empty());
+        assert!(is_skipped(&items, "look:dark-mode", &laptop.device_id));
+        let pc = DeviceContext {
+            device_id: "pc".into(),
+            os: Os::Linux,
+        };
+        assert_eq!(effective(&items, &pc).len(), 1);
+
+        // Pinned here at an older value: newer shared edits don't apply on this computer.
+        let mut newer = base.clone();
+        newer.version = "1764615600009-0000-b".parse().unwrap();
+        newer.value.insert("v".into(), 9.into());
+        let kept = vec![newer.clone(), keep_override(&base, &laptop.device_id)];
+        assert_eq!(effective(&kept, &laptop)[0].value["v"], 1);
+        assert_eq!(effective(&kept, &pc)[0].value["v"], 9);
+
+        items[1] = skip_override(&base, &laptop.device_id, false);
+        assert_eq!(effective(&items, &laptop).len(), 1);
+        assert!(!is_skipped(&items, "look:dark-mode", &laptop.device_id));
     }
 
     #[test]
