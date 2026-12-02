@@ -291,3 +291,19 @@ input[type="checkbox"] {
   border: 1px solid var(--sl-hairline);
   object-fit: contain;
 }
+
+.list.conflicts li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+}
+.list.conflicts .actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.list.conflicts .actions button {
+  margin-top: 0;
+}

@@ -341,7 +341,13 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             };
             let all = {
                 let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+                let refs: Vec<_> = items
+                    .iter()
+                    .map(|i| (i.id.clone(), i.scope.clone()))
+                    .collect();
                 r.edit(items);
+                // The person picked what these should be, so any conflict on them is settled.
+                r.settle(&refs);
                 if let Err(e) = r.save() {
                     return error(e);
                 }
@@ -489,6 +495,12 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             rt.wake.notify_one();
             state.clip.tidy(r.items());
             Response::Ok
+        }
+        Request::Conflicts => Response::Conflicts {
+            conflicts: sync::conflicts(&state).await,
+        },
+        Request::ResolveConflict { id, use_other } => {
+            ok(sync::resolve(state, &id, use_other).await)
         }
         Request::Skip { item_ids, skip } => match sync::skip(state, &item_ids, skip).await {
             Ok(()) => Response::Ok,

@@ -351,6 +351,7 @@ mod tests {
             category: slipstra_core::Category::Setting,
             scope: slipstra_core::Scope::Everywhere,
             version: "1764615600000-0000-a".parse().unwrap(),
+            base: None,
             deleted: false,
             excluded_on: vec![],
             children: None,

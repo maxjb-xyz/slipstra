@@ -3,6 +3,7 @@
 //! The Profile schema lives in `packages/schema/profile.schema.json`; the types in
 //! [`profile`] mirror it and are tested against the same fixture as the TypeScript types.
 
+pub mod conflict;
 pub mod hlc;
 pub mod layers;
 pub mod plan;

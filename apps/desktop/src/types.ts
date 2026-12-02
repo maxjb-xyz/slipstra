@@ -100,9 +100,23 @@ export interface SyncItem {
     | { layer: "os"; os: string }
     | { layer: "device"; deviceId: string };
   version: string;
+  base?: string;
   deleted?: boolean;
   excludedOn?: string[];
   value: Record<string, unknown>;
+}
+
+/** Two computers changed the same item at once. The newest is in use. */
+export interface Conflict {
+  id: string;
+  itemId: string;
+  scope: SyncItem["scope"];
+  /** The version that was replaced. */
+  lost: SyncItem;
+  /** The item as it is now, if it still exists. */
+  current: SyncItem | null;
+  foundOn: string;
+  foundAtMillis: number;
 }
 
 export interface SyncedItems {

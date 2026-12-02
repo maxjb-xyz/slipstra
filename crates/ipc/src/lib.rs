@@ -94,6 +94,13 @@ pub enum Request {
     ClipboardDelete {
         ids: Vec<String>,
     },
+    /// Changes two computers made at once, newest first.
+    Conflicts,
+    /// Settle a conflict on every computer: keep what won, or use the other version.
+    ResolveConflict {
+        id: String,
+        use_other: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,6 +155,11 @@ pub enum Response {
     /// A PNG, base64.
     Image {
         png_base64: String,
+    },
+    /// Open conflicts: each `slipstra_core::conflict::Conflict` with its record `id` and the
+    /// item's `current` version.
+    Conflicts {
+        conflicts: serde_json::Value,
     },
     /// `slipstra_scan::share::Candidate` list.
     Share {

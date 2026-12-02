@@ -86,6 +86,12 @@ enum Command {
         #[arg(required = true)]
         items: Vec<String>,
     },
+    /// Changes two of your computers made at the same time. The newest one is in use; the
+    /// other is kept here so you can pick it instead.
+    Conflicts {
+        #[command(subcommand)]
+        action: Option<ConflictAction>,
+    },
     /// Clipboard history shared between your computers.
     Clipboard {
         #[command(subcommand)]
@@ -102,6 +108,14 @@ enum Command {
         #[arg(long)]
         stop: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum ConflictAction {
+    /// Keep the version in use, by its number in the list.
+    Keep { number: usize },
+    /// Use the other version instead, by its number in the list.
+    Use { number: usize },
 }
 
 #[derive(Subcommand)]
@@ -220,6 +234,45 @@ fn print_candidates(candidates: &[Value]) {
 
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// A short, readable summary of what an item version holds.
+fn describe(item: &Value) -> String {
+    if item.is_null() {
+        return "nothing".into();
+    }
+    if item.get("deleted") == Some(&Value::Bool(true)) {
+        return "removed".into();
+    }
+    let v = &item["value"];
+    if let Some(dark) = v.get("dark").and_then(Value::as_bool) {
+        return if dark { "dark mode" } else { "light mode" }.into();
+    }
+    if let Some(on) = v.get("enabled").and_then(Value::as_bool) {
+        return if on { "on" } else { "off" }.into();
+    }
+    if let Some(path) = v.get("path").and_then(Value::as_str) {
+        if let Some(text) = v.get("content").and_then(Value::as_str) {
+            let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let short: String = flat.chars().take(40).collect();
+            let more = if flat.chars().count() > 40 { "..." } else { "" };
+            return format!("{path}: \"{short}{more}\"");
+        }
+        let bytes = v.get("bytes").and_then(Value::as_u64).or_else(|| {
+            v.get("content")
+                .and_then(Value::as_str)
+                .map(|c| c.len() as u64)
+        });
+        return match bytes {
+            Some(b) => format!("{path} ({b} bytes)"),
+            None => path.to_string(),
+        };
+    }
+    let mut text = v.to_string();
+    if text.chars().count() > 60 {
+        text = text.chars().take(57).collect::<String>() + "...";
+    }
+    text
 }
 
 fn print_steps(steps: &[Value]) {
@@ -463,7 +516,19 @@ async fn run() -> anyhow::Result<()> {
                     if let Some(err) = status.get("lastError").and_then(Value::as_str) {
                         println!("Last problem: {err}");
                     }
-                    let items = items.as_array().cloned().unwrap_or_default();
+                    let (records, items): (Vec<Value>, Vec<Value>) = items
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .partition(|i| s(i, "category") == "conflict");
+                    let open = records
+                        .iter()
+                        .filter(|r| r.get("deleted") != Some(&Value::Bool(true)))
+                        .count();
+                    if open > 0 {
+                        println!("{open} conflict(s): see `slipstra conflicts`");
+                    }
                     println!("{} synced item(s)", items.len());
                     for i in &items {
                         let scope = &i["scope"];
@@ -493,6 +558,75 @@ async fn run() -> anyhow::Result<()> {
             let n = items.len();
             agent(Request::Edit { items }).await?;
             println!("Saved {n} item(s). They're applied here and sent to your other computers.");
+        }
+        Command::Conflicts { action } => {
+            let Response::Conflicts { conflicts } = agent(Request::Conflicts).await? else {
+                bail!("unexpected answer from the agent");
+            };
+            let conflicts = conflicts.as_array().cloned().unwrap_or_default();
+            let pick = |n: usize| -> anyhow::Result<String> {
+                conflicts
+                    .get(n.wrapping_sub(1))
+                    .map(|c| s(c, "id").to_string())
+                    .with_context(|| format!("there's no conflict {n}; run `slipstra conflicts`"))
+            };
+            match action {
+                None => {
+                    if conflicts.is_empty() {
+                        println!("No conflicts.");
+                    }
+                    let names: std::collections::HashMap<String, String> =
+                        match agent(Request::Devices).await {
+                            Ok(Response::Devices { devices }) => devices
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(|d| (s(d, "id").to_string(), s(d, "name").to_string()))
+                                .collect(),
+                            _ => Default::default(),
+                        };
+                    let from = |version: &str| {
+                        let node = version.splitn(3, '-').nth(2).unwrap_or("");
+                        names.get(node).cloned().unwrap_or_else(|| node.to_string())
+                    };
+                    for (n, c) in conflicts.iter().enumerate() {
+                        let lost = &c["lost"];
+                        let current = &c["current"];
+                        println!("{:>3}. {}", n + 1, s(c, "itemId"));
+                        println!(
+                            "     in use: {}  (from {})",
+                            describe(current),
+                            from(s(current, "version"))
+                        );
+                        println!(
+                            "     other:  {}  (from {})",
+                            describe(lost),
+                            from(s(lost, "version"))
+                        );
+                    }
+                    if !conflicts.is_empty() {
+                        println!(
+                            "Pick with `slipstra conflicts keep N` or `slipstra conflicts use N`."
+                        );
+                    }
+                }
+                Some(ConflictAction::Keep { number }) => {
+                    agent(Request::ResolveConflict {
+                        id: pick(number)?,
+                        use_other: false,
+                    })
+                    .await?;
+                    println!("Kept the version in use on all your computers.");
+                }
+                Some(ConflictAction::Use { number }) => {
+                    agent(Request::ResolveConflict {
+                        id: pick(number)?,
+                        use_other: true,
+                    })
+                    .await?;
+                    println!("Switched to the other version on all your computers.");
+                }
+            }
         }
         Command::Clipboard { action } => {
             let Response::Clipboard {

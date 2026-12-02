@@ -73,6 +73,7 @@ mod tests {
             category: Category::App,
             scope: Scope::Everywhere,
             version: "1764615600000-0000-a".parse().unwrap(),
+            base: None,
             deleted: false,
             excluded_on: vec![],
             children: None,

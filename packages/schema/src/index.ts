@@ -25,6 +25,7 @@ export const Category = z.enum([
   "wifi",
   "game_save",
   "clipboard",
+  "conflict",
 ]);
 export type Category = z.infer<typeof Category>;
 
@@ -54,6 +55,8 @@ export const Item = z
     category: Category,
     scope: Scope,
     version: Hlc,
+    /** The version this edit replaced, as the computer that made it knew it. */
+    base: Hlc.optional(),
     deleted: z.boolean().optional(),
     excludedOn: z.array(z.string()).optional(),
     children: z.array(SubItem).optional(),

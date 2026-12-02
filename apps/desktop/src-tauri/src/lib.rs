@@ -205,6 +205,23 @@ async fn clipboard_delete(ids: Vec<String>) -> Result<(), String> {
     ask(Request::ClipboardDelete { ids }).await.map(drop)
 }
 
+/// Changes two computers made at once, newest first.
+#[tauri::command]
+async fn conflicts() -> Result<serde_json::Value, String> {
+    match ask(Request::Conflicts).await? {
+        Response::Conflicts { conflicts } => Ok(conflicts),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+/// Settle a conflict on every computer: keep the version in use, or use the other one.
+#[tauri::command]
+async fn resolve_conflict(id: String, use_other: bool) -> Result<(), String> {
+    ask(Request::ResolveConflict { id, use_other })
+        .await
+        .map(drop)
+}
+
 #[tauri::command]
 async fn agent_status() -> String {
     status_text().await
@@ -254,7 +271,9 @@ pub fn run() {
             clipboard_sync,
             clipboard_copy,
             clipboard_image,
-            clipboard_delete
+            clipboard_delete,
+            conflicts,
+            resolve_conflict
         ])
         .setup(|app| {
             let status = MenuItem::with_id(app, "status", "Checking agent…", false, None::<&str>)?;

@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use slipstra_apply::{Entry, Outcome};
+use slipstra_core::conflict;
 use slipstra_core::layers::{keep_override, skip_override};
 use slipstra_core::{Item, Scope};
 use slipstra_ipc::SyncState;
@@ -30,7 +31,7 @@ impl Drop for Runtime {
 /// Apply the effective profile for this computer through the engine (snapshots, Timeline).
 pub async fn apply(state: Arc<State>, mut items: Vec<Item>, source: &'static str) {
     crate::clipboard::deliver(&state, &items);
-    items.retain(|i| !crate::clipboard::not_for_engine(i));
+    items.retain(|i| !crate::clipboard::not_for_engine(i) && !conflict::is_conflict(i));
     crate::files::prefetch(&state, &items).await;
     let joined = tokio::task::spawn_blocking(move || {
         let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
@@ -134,6 +135,49 @@ pub async fn keep_after_undo(state: &Arc<State>, undo: &Entry) {
         warn!(error = %e, "couldn't save the replica");
     }
     rt.wake.notify_one();
+}
+
+/// Open conflicts, newest first, each with its record id and the item as it is now.
+pub async fn conflicts(state: &State) -> serde_json::Value {
+    let guard = state.sync.lock().await;
+    let Some(rt) = guard.as_ref() else {
+        return serde_json::Value::Array(vec![]);
+    };
+    let r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+    let list: Vec<serde_json::Value> = conflict::open(r.items())
+        .into_iter()
+        .map(|(record, c)| {
+            let current = r
+                .items()
+                .iter()
+                .find(|i| i.id == c.item_id && i.scope == c.scope);
+            let mut v = serde_json::to_value(&c).unwrap_or_default();
+            v["id"] = record.id.clone().into();
+            v["current"] = serde_json::to_value(current).unwrap_or_default();
+            v
+        })
+        .collect();
+    serde_json::Value::Array(list)
+}
+
+/// Settle a conflict everywhere; putting the other version back applies it here too.
+pub async fn resolve(state: Arc<State>, id: &str, use_other: bool) -> Result<(), String> {
+    let guard = state.sync.lock().await;
+    let rt = guard
+        .as_ref()
+        .ok_or("sign in and approve this computer to sync")?;
+    let all = {
+        let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+        r.resolve(id, use_other)?;
+        r.save().map_err(|e| e.to_string())?;
+        r.items().to_vec()
+    };
+    rt.wake.notify_one();
+    drop(guard);
+    if use_other {
+        apply(state, all, "desktop").await;
+    }
+    Ok(())
 }
 
 /// Make the running sync match the account: start it once this computer holds the vault,
