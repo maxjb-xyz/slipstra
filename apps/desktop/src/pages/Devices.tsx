@@ -9,11 +9,10 @@ import type {
   SyncItem,
 } from "../types";
 
-/** Sign in, wait for or give approval, and manage the computers on the account. */
-export function Devices() {
+/** The account on this computer, refreshed while it waits for approval. */
+export function useAccount() {
   const [account, setAccount] = useState<AccountState | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
-  const [recovery, setRecovery] = useState<string | null>(null);
 
   const load = useCallback(() => {
     invoke<AccountState | null>("account").then(
@@ -36,6 +35,23 @@ export function Devices() {
     return () => clearInterval(id);
   }, [account, load]);
 
+  return { account, setAccount, error, reload: load };
+}
+
+/** Whether this computer is signed in and approved, so it can sync. */
+export function canSync(account: AccountState | null | undefined): boolean {
+  return account?.status === "approved" && account.hasVault;
+}
+
+export function osName(os: string): string {
+  return { macos: "macOS", windows: "Windows", linux: "Linux" }[os] ?? os;
+}
+
+/** Sign in, wait for or give approval, and manage the computers on the account. */
+export function Computers() {
+  const { account, setAccount, error, reload } = useAccount();
+  const [recovery, setRecovery] = useState<string | null>(null);
+
   if (account === undefined && !error) return null;
   return (
     <>
@@ -53,14 +69,41 @@ export function Devices() {
           }}
         />
       )}
-      {!recovery && account?.status === "pending" && <Waiting account={account} onDone={load} />}
+      {!recovery && account?.status === "pending" && <Waiting account={account} onDone={reload} />}
       {!recovery && account?.status === "approved" && (
-        <DeviceList account={account} onSignedOut={load} />
+        <DeviceList account={account} onSignedOut={reload} />
       )}
-      {!recovery && account?.status === "approved" && account.hasVault && <Conflicts />}
-      {!recovery && account?.status === "approved" && account.hasVault && <WhatToSync />}
-      {!recovery && account?.status === "approved" && account.hasVault && <OnThisComputer />}
     </>
+  );
+}
+
+/** What from this computer goes to the others, and what's kept as it is here. */
+export function YourSetup({ onSignIn }: { onSignIn: () => void }) {
+  const { account } = useAccount();
+  if (account === undefined) return null;
+  if (!canSync(account)) return <SignInFirst onSignIn={onSignIn} />;
+  return (
+    <>
+      <WhatToSync />
+      <OnThisComputer />
+    </>
+  );
+}
+
+export function SignInFirst({ onSignIn }: { onSignIn: () => void }) {
+  return (
+    <section className="panel">
+      <h2>Sign in to sync</h2>
+      <p className="muted">
+        Sign in on this computer and your other ones, and Slipstra keeps your apps, settings and
+        files the same on all of them.
+      </p>
+      <div className="row">
+        <button type="button" className="btn-primary" onClick={onSignIn}>
+          Sign in
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -181,7 +224,7 @@ function Waiting({ account, onDone }: { account: AccountState; onDone: () => voi
     <section className="panel">
       <h2>Approve this computer</h2>
       <p>
-        On a computer you already use, open Slipstra, go to Devices and approve the one showing:
+        On a computer you already use, open Slipstra, go to Computers and approve the one showing:
       </p>
       <p className="fingerprint">{account.fingerprint}</p>
       <p className="muted">This page updates by itself once it's approved.</p>
@@ -232,15 +275,27 @@ function DeviceList({ account, onSignedOut }: { account: AccountState; onSignedO
 
   return (
     <section className="panel">
-      <h2>Your computers</h2>
-      <p className="muted">Signed in as {account.email}</p>
+      <p className="muted">
+        Signed in as {account.email}. Each computer keeps its own key; a new one needs approval from
+        one you already use.
+      </p>
       {error && <p className="error">{error}</p>}
       <ul className="list devices">
         {devices.map((d) => (
           <li key={d.id}>
-            <div>
-              <strong>{d.name}</strong> <span className="muted">· {d.os}</span>
-              {d.thisDevice && <span className="muted"> · this computer</span>}
+            <div className="machine">
+              <span className="machine-icon">
+                <ComputerIcon />
+              </span>
+              <div>
+                <div className="machine-name">
+                  {d.name} {d.thisDevice && <span className="pill">This computer</span>}
+                </div>
+                <div className="machine-meta">
+                  <span className={d.status === "approved" ? "status-dot" : "status-dot wait"} />
+                  {d.status === "approved" ? "Syncing" : "Waiting for approval"} · {osName(d.os)}
+                </div>
+              </div>
             </div>
             {d.status === "pending" && confirming !== d.id && (
               <button type="button" className="btn-primary" onClick={() => setConfirming(d.id)}>
@@ -264,14 +319,25 @@ function DeviceList({ account, onSignedOut }: { account: AccountState; onSignedO
                 </button>
               </div>
             )}
-            {d.status === "approved" && !d.thisDevice && (
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => run("revoke_device", d.id)}
-              >
-                Sign out
+            {d.status === "approved" && !d.thisDevice && confirming !== d.id && (
+              <button type="button" className="btn-secondary" onClick={() => setConfirming(d.id)}>
+                Remove
               </button>
+            )}
+            {d.status === "approved" && !d.thisDevice && confirming === d.id && (
+              <div className="confirm">
+                <span className="muted">It stops syncing and is signed out.</span>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => run("revoke_device", d.id)}
+                >
+                  Remove
+                </button>
+                <button type="button" className="btn-secondary" onClick={() => setConfirming(null)}>
+                  Cancel
+                </button>
+              </div>
             )}
           </li>
         ))}
@@ -307,7 +373,6 @@ function WhatToSync() {
   if (!candidates) {
     return (
       <section className="panel">
-        <h2>What to sync</h2>
         <p className="muted">{error ?? "Looking at this computer…"}</p>
       </section>
     );
@@ -357,13 +422,10 @@ function WhatToSync() {
   ] as const;
   return (
     <section className="panel">
-      <h2>What to sync</h2>
       <p className="muted">
-        Ticked items go to your other computers, even ones on a different system: an app that
-        doesn't run there is swapped for its closest match, like CotEditor on a Mac for Notepad++.
-        Shell startup files stay on the same system. Games are installed through Steam. Game saves
-        follow you as you play, and wait while the game is open, as bookmarks wait for the browser.
-        Unticking stops syncing and never uninstalls.
+        Ticked things go to your other computers, even ones on another system: an app that doesn't
+        run there is swapped for its closest match. Unticking stops syncing and never uninstalls
+        anything.
       </p>
       {candidates.length === 0 && (
         <p className="muted">Nothing on this computer that Slipstra can sync yet.</p>
@@ -390,7 +452,7 @@ function WhatToSync() {
                       onChange={() => toggle(c.item.id)}
                     />{" "}
                     {c.label}
-                    {c.detail && <span className="muted"> · {c.detail}</span>}
+                    {c.detail && <span className="muted detail">{c.detail}</span>}
                   </label>
                 </li>
               ))}
@@ -400,7 +462,7 @@ function WhatToSync() {
       })}
       {error && <p className="error">{error}</p>}
       {saved && <p className="muted">{saved}</p>}
-      <div className="row">
+      <div className="row sticky-actions">
         <button
           type="button"
           className="btn-primary"
@@ -470,7 +532,7 @@ function madeOn(version: string | undefined, names: Map<string, string>): string
 }
 
 /** Changes two computers made at once. The newest is in use; the other can be picked. */
-function Conflicts() {
+export function Conflicts() {
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [names, setNames] = useState<Map<string, string>>(new Map());
   const [busy, setBusy] = useState<string | null>(null);
@@ -616,5 +678,14 @@ function OnThisComputer() {
       </ul>
       {error && <p className="error">{error}</p>}
     </section>
+  );
+}
+
+function ComputerIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="12" rx="2" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M2 20h20" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
   );
 }

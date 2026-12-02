@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
-import type { Outcome, TimelineEntry } from "../types";
+import { ago, sentence } from "../text";
+import type { Outcome, TimelineEntry, TimelineStep } from "../types";
 
 const KIND_LABEL: Record<TimelineEntry["kind"], string> = {
   applied: "Applied",
@@ -15,6 +16,7 @@ const SOURCE_LABEL: Record<string, string> = {
   sync: "from sync",
   move: "moving to this computer",
   update: "updating an app",
+  setup: "trying a shared setup",
   undo: "",
 };
 
@@ -88,15 +90,20 @@ export function Timeline() {
       </section>
     );
   }
+  // A sync where nothing could happen here changed nothing; it isn't worth a card.
+  const shown = entries.filter(
+    (e) => e.id === undoable || e.error || e.steps.some((s) => s.outcome.status !== "skipped"),
+  );
   return (
     <div className="timeline">
-      {entries.map((e) => (
+      {shown.map((e) => (
         <section className="panel" key={e.id}>
           <div className="timeline-head">
             <div>
               <strong>{KIND_LABEL[e.kind]}</strong>{" "}
               <span className="muted">
-                {new Date(e.atMillis).toLocaleString()} {SOURCE_LABEL[e.source] ?? ""}
+                <span title={new Date(e.atMillis).toLocaleString()}>{ago(e.atMillis)}</span>{" "}
+                {SOURCE_LABEL[e.source] ?? ""}
               </span>
               {e.undoneBy && <span className="muted"> · undone later</span>}
             </div>
@@ -112,15 +119,40 @@ export function Timeline() {
             )}
           </div>
           {e.error && <p className="error">{e.error}</p>}
-          <ul className="list">
-            {e.steps.map((s) => (
-              <li key={`${s.item.id}-${s.action}`}>
-                {s.description} <span className="muted">· {outcomeText(s.outcome)}</span>
-              </li>
-            ))}
-          </ul>
+          <Steps steps={e.steps} />
         </section>
       ))}
     </div>
+  );
+}
+
+/** The steps that changed something, with the ones that couldn't happen here folded away. */
+function Steps({ steps }: { steps: TimelineStep[] }) {
+  const shown = steps.filter((s) => s.outcome.status !== "skipped");
+  const skipped = steps.filter((s) => s.outcome.status === "skipped");
+  return (
+    <>
+      {shown.length > 0 && (
+        <ul className="list steps">
+          {shown.map((s) => (
+            <li key={`${s.item.id}-${s.action}`} className={`step ${s.outcome.status}`}>
+              {sentence(s.description)} <span className="muted">· {outcomeText(s.outcome)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {skipped.length > 0 && (
+        <details className="skipped">
+          <summary className="muted">{skipped.length} couldn't happen on this computer</summary>
+          <ul className="list steps">
+            {skipped.map((s) => (
+              <li key={`${s.item.id}-${s.action}`}>
+                {sentence(s.description)} <span className="muted">· {outcomeText(s.outcome)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
   );
 }

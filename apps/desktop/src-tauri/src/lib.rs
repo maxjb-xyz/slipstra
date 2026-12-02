@@ -352,9 +352,9 @@ async fn status_text() -> String {
             slipstra_ipc::SyncState::InSync => "In sync".into(),
             slipstra_ipc::SyncState::Syncing => "Syncing".into(),
             slipstra_ipc::SyncState::Paused => "Paused".into(),
-            slipstra_ipc::SyncState::SignedOut => "Agent running, not signed in".into(),
+            slipstra_ipc::SyncState::SignedOut => "Not signed in".into(),
         },
-        _ => "Agent not running".into(),
+        _ => "Slipstra isn't running".into(),
     }
 }
 

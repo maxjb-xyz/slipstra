@@ -127,18 +127,22 @@ export function renderSetupPage(setup: {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} · Slipstra setup</title>
 <style>
-body{font:16px/1.5 system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;color:#1c1c1e}
-h1{margin-bottom:4px}h2{font-size:15px;text-transform:uppercase;letter-spacing:.04em;color:#6e6e73;margin-top:28px}
-ul{padding-left:18px}.muted{color:#6e6e73}.try{background:#f2f2f7;border-radius:10px;padding:14px 16px;margin-top:24px}
-code{background:#fff;padding:2px 6px;border-radius:6px}
-@media (prefers-color-scheme:dark){body{background:#000;color:#f5f5f7}.try{background:#1c1c1e}code{background:#2c2c2e}}
+body{font:16px/1.55 ui-sans-serif,-apple-system,"Segoe UI",system-ui,sans-serif;max-width:720px;margin:48px auto;padding:0 20px;color:#1f1d1a;background:#f6f5f2}
+.card{background:#fff;border:1px solid rgba(28,25,20,.09);border-radius:12px;padding:24px 26px;box-shadow:0 1px 2px rgba(28,25,20,.05),0 2px 8px rgba(28,25,20,.04)}
+h1{margin:0 0 4px;font-size:26px;letter-spacing:-.01em}h2{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#6f6a62;margin-top:26px}
+ul{list-style:none;padding:0;margin:0}li{padding:8px 0;border-bottom:1px solid rgba(28,25,20,.09);display:flex;justify-content:space-between}li:last-child{border:0}
+.muted{color:#6f6a62}.try{background:rgba(47,107,237,.1);border-radius:12px;padding:16px 18px;margin-top:20px}
+code{background:#fff;padding:2px 6px;border-radius:6px;font-family:ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){body{background:#131211;color:#f2f0ec}.card{background:#1c1b19;border-color:rgba(255,250,240,.09);box-shadow:none}li{border-color:rgba(255,250,240,.09)}.muted,h2{color:#a29d95}.try{background:rgba(91,140,255,.14)}code{background:#1c1b19}}
 </style>
 </head>
 <body>
+<div class="card">
 <h1>${title}</h1>
 ${setup.description ? `<p>${escapeHtml(setup.description)}</p>` : ""}
 <p class="muted">${setup.items.length} items, shared with Slipstra.</p>
 ${sections}
+</div>
 <div class="try"><strong>Try it on your computer.</strong> In Slipstra, open Discover and paste this page's link, or run <code>slipstra setup try ${escapeHtml(setup.id)}</code>. You'll see exactly what would change before anything does, and each change can be undone.</div>
 </body>
 </html>`;

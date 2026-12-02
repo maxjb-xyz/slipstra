@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
+import { sentence } from "../text";
 import type { PublicItem, PublishedSetup, SetupWithPlan } from "../types";
+import { canSync, useAccount } from "./Devices";
 
 /**
  * Discover: setups other people shared, and a page of your own. Trying a setup shows exactly
@@ -11,7 +13,7 @@ export function Discover() {
   return (
     <>
       {open ? <TrySetup link={open} onBack={() => setOpen(null)} /> : <Browse onOpen={setOpen} />}
-      {!open && <ShareYours />}
+      {!open && <ShareSection />}
     </>
   );
 }
@@ -76,7 +78,7 @@ function Browse({ onOpen }: { onOpen: (link: string) => void }) {
             <li key={s.id}>
               <div>
                 {s.title} <span className="muted">{s.itemCount} items</span>
-                {s.description && <div className="muted">{s.description}</div>}
+                {s.description && <div className="muted">{sentence(s.description)}</div>}
               </div>
               <button type="button" className="btn-secondary" onClick={() => onOpen(s.id)}>
                 See what changes
@@ -172,7 +174,7 @@ function TrySetup({ link, onBack }: { link: string; onBack: () => void }) {
                       setOff(next);
                     }}
                   />
-                  {s.description}
+                  {sentence(s.description)}
                 </label>
               </li>
             ))}
@@ -183,7 +185,7 @@ function TrySetup({ link, onBack }: { link: string; onBack: () => void }) {
               <ul className="list">
                 {cant.map((s) => (
                   <li key={s.itemId}>
-                    {s.description}
+                    {sentence(s.description)}
                     <div className="muted">{s.skip}</div>
                   </li>
                 ))}
@@ -203,6 +205,20 @@ function TrySetup({ link, onBack }: { link: string; onBack: () => void }) {
       </div>
     </section>
   );
+}
+
+function ShareSection() {
+  const { account } = useAccount();
+  if (account === undefined) return null;
+  if (!canSync(account)) {
+    return (
+      <section className="panel">
+        <h2>Share your setup</h2>
+        <p className="muted">Sign in to publish a page of your own apps and settings.</p>
+      </section>
+    );
+  }
+  return <ShareYours />;
 }
 
 function ShareYours() {

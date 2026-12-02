@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
+import { sentence } from "../text";
 import type { MoveOverview } from "../types";
 
 /**
@@ -80,7 +81,7 @@ export function Move({ overview, onChange }: { overview: MoveOverview; onChange:
                   setOff(next);
                 }}
               />
-              {s.description}
+              {sentence(s.description)}
             </label>
           </li>
         ))}
@@ -92,12 +93,12 @@ export function Move({ overview, onChange }: { overview: MoveOverview; onChange:
             {cant.map((s) => (
               <li key={s.itemId}>
                 <div>
-                  {s.description}
+                  {sentence(s.description)}
                   <div className="muted">{s.skip}</div>
                 </div>
                 {s.canChoose && (
                   <select
-                    aria-label={`Pick an app instead of ${s.description}`}
+                    aria-label={`Pick an app instead of ${sentence(s.description)}`}
                     value={chosen[s.itemId] ?? ""}
                     onChange={(e) => setChosen({ ...chosen, [s.itemId]: e.target.value })}
                   >

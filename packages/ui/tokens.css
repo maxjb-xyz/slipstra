@@ -1,25 +1,44 @@
-/* Slipstra design tokens: flat OLED black, subtle glass panels, hairline borders,
-   tight corners (7px panels, 5px controls), deep blue accent used sparingly. */
+/* Slipstra design tokens: a calm utility look with consumer warmth. Warm neutral surfaces,
+   white cards with a soft shadow in light mode, quiet hairlines, rounded corners and one
+   friendly blue accent. Follows the system's light or dark setting. */
 :root {
-  --sl-bg: #000000;
-  --sl-glass: rgba(255, 255, 255, 0.04);
-  --sl-glass-strong: rgba(255, 255, 255, 0.08);
-  --sl-hairline: rgba(255, 255, 255, 0.09);
-  --sl-text: #f5f5f5;
-  --sl-text-secondary: #9a9a9a;
-  --sl-accent: #2563eb;
-  --sl-danger: #f87171;
-  --sl-radius-panel: 7px;
-  --sl-radius-control: 5px;
-  --sl-font: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
-  color-scheme: dark;
+  --sl-bg: #f6f5f2;
+  --sl-surface: #ffffff;
+  --sl-sidebar: #efeee9;
+  --sl-glass: rgba(28, 25, 20, 0.04);
+  --sl-glass-strong: rgba(28, 25, 20, 0.07);
+  --sl-hairline: rgba(28, 25, 20, 0.09);
+  --sl-text: #1f1d1a;
+  --sl-text-secondary: #6f6a62;
+  --sl-accent: #2f6bed;
+  --sl-accent-soft: rgba(47, 107, 237, 0.1);
+  --sl-ok: #1f9d63;
+  --sl-warn: #b7791f;
+  --sl-danger: #d14343;
+  --sl-shadow: 0 1px 2px rgba(28, 25, 20, 0.05), 0 2px 8px rgba(28, 25, 20, 0.04);
+  --sl-radius-panel: 12px;
+  --sl-radius-control: 8px;
+  --sl-font: ui-sans-serif, -apple-system, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --sl-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+  color-scheme: light;
 }
 
-html,
-body {
-  margin: 0;
-  background: var(--sl-bg);
-  color: var(--sl-text);
-  font: 14px / 1.45 var(--sl-font);
-  -webkit-font-smoothing: antialiased;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sl-bg: #131211;
+    --sl-surface: #1c1b19;
+    --sl-sidebar: #171614;
+    --sl-glass: rgba(255, 250, 240, 0.04);
+    --sl-glass-strong: rgba(255, 250, 240, 0.08);
+    --sl-hairline: rgba(255, 250, 240, 0.09);
+    --sl-text: #f2f0ec;
+    --sl-text-secondary: #a29d95;
+    --sl-accent: #5b8cff;
+    --sl-accent-soft: rgba(91, 140, 255, 0.14);
+    --sl-ok: #3ecf8e;
+    --sl-warn: #f0b44c;
+    --sl-danger: #f27a7a;
+    --sl-shadow: none;
+    color-scheme: dark;
+  }
 }
