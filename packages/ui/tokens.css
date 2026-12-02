@@ -1,25 +1,25 @@
-/* Slipstra design tokens: flat OLED black, subtle glass panels, hairline borders,
-   tight corners (7px panels, 5px controls), deep blue accent used sparingly. */
+/* Slipstra design tokens: near-black surfaces, hairline borders, dense tables, small bordered
+   controls and one blue primary action. Dark only. */
 :root {
   --sl-bg: #000000;
-  --sl-glass: rgba(255, 255, 255, 0.04);
-  --sl-glass-strong: rgba(255, 255, 255, 0.08);
-  --sl-hairline: rgba(255, 255, 255, 0.09);
-  --sl-text: #f5f5f5;
-  --sl-text-secondary: #9a9a9a;
+  --sl-sidebar: #0a0a0a;
+  --sl-surface: #0b0b0b;
+  --sl-raised: #141414;
+  --sl-hover: rgba(255, 255, 255, 0.04);
+  --sl-active: rgba(255, 255, 255, 0.07);
+  --sl-hairline: rgba(255, 255, 255, 0.1);
+  --sl-hairline-soft: rgba(255, 255, 255, 0.07);
+  --sl-text: #ededed;
+  --sl-text-secondary: #8f8f8f;
+  --sl-text-faint: #5f5f5f;
   --sl-accent: #2563eb;
-  --sl-danger: #f87171;
-  --sl-radius-panel: 7px;
-  --sl-radius-control: 5px;
-  --sl-font: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+  --sl-accent-text: #6b9bff;
+  --sl-ok: #22c55e;
+  --sl-warn: #f59e0b;
+  --sl-danger: #ef4444;
+  --sl-radius-panel: 8px;
+  --sl-radius-control: 6px;
+  --sl-font: "Inter", ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+  --sl-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
   color-scheme: dark;
-}
-
-html,
-body {
-  margin: 0;
-  background: var(--sl-bg);
-  color: var(--sl-text);
-  font: 14px / 1.45 var(--sl-font);
-  -webkit-font-smoothing: antialiased;
 }

@@ -1,74 +1,76 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import type {
-  AccountState,
-  Conflict,
-  DeviceSummary,
-  ShareCandidate,
-  SyncedItems,
-  SyncItem,
-} from "../types";
+import { canSync, type Shared } from "../App";
+import type { AccountState, Conflict, DeviceSummary, SyncItem } from "../types";
+import { Card, Icon, osIcon, osName, Status, Tag, TopBar, when } from "../ui";
 
 /** Sign in, wait for or give approval, and manage the computers on the account. */
-export function Devices() {
-  const [account, setAccount] = useState<AccountState | null | undefined>(undefined);
-  const [error, setError] = useState<string | null>(null);
+export function Computers({ shared }: { shared: Shared }) {
   const [recovery, setRecovery] = useState<string | null>(null);
+  const { account } = shared;
+  if (account === undefined) return <TopBar title="Devices" />;
 
-  const load = useCallback(() => {
-    invoke<AccountState | null>("account").then(
-      (a) => {
-        setAccount(a);
-        setError(null);
-      },
-      (e) => setError(String(e)),
+  let body: React.ReactNode;
+  if (recovery) {
+    body = (
+      <RecoveryCode
+        code={recovery}
+        onDone={() => {
+          setRecovery(null);
+          shared.reload();
+        }}
+      />
     );
-  }, []);
-
-  useEffect(load, [load]);
-
-  // While waiting for approval, check every few seconds.
-  useEffect(() => {
-    if (account?.status !== "pending" && !(account?.status === "approved" && !account.hasVault)) {
-      return;
-    }
-    const id = setInterval(load, 4000);
-    return () => clearInterval(id);
-  }, [account, load]);
-
-  if (account === undefined && !error) return null;
+  } else if (account === null || account.status === "revoked") {
+    body = (
+      <SignIn
+        onSignedIn={(code) => {
+          setRecovery(code);
+          shared.reload();
+        }}
+      />
+    );
+  } else if (account.status === "pending" || !canSync(account)) {
+    body = <Waiting account={account} onDone={shared.reload} />;
+  } else {
+    body = <DeviceCard shared={shared} />;
+  }
   return (
     <>
-      {error && (
-        <section className="panel">
-          <p className="error">{error}</p>
-        </section>
-      )}
-      {recovery && <RecoveryCode code={recovery} onDone={() => setRecovery(null)} />}
-      {!recovery && (account === null || account?.status === "revoked") && (
-        <SignIn
-          onSignedIn={(a, code) => {
-            setAccount(a);
-            setRecovery(code);
-          }}
-        />
-      )}
-      {!recovery && account?.status === "pending" && <Waiting account={account} onDone={load} />}
-      {!recovery && account?.status === "approved" && (
-        <DeviceList account={account} onSignedOut={load} />
-      )}
-      {!recovery && account?.status === "approved" && account.hasVault && <Conflicts />}
-      {!recovery && account?.status === "approved" && account.hasVault && <WhatToSync />}
-      {!recovery && account?.status === "approved" && account.hasVault && <OnThisComputer />}
+      <TopBar title="Devices" />
+      <div className="page">{body}</div>
     </>
   );
 }
 
-function SignIn({
-  onSignedIn,
-}: {
-  onSignedIn: (a: AccountState, recoveryCode: string | null) => void;
-}) {
+/** Shown on pages that only work once this computer syncs. */
+export function SignInFirst({ title, onSignIn }: { title: string; onSignIn: () => void }) {
+  return (
+    <>
+      <TopBar title={title}>
+        <button type="button" className="btn-primary" onClick={onSignIn}>
+          Sign in
+        </button>
+      </TopBar>
+      <div className="page">
+        <Card title="Sign in to sync">
+          <div className="card-body">
+            <p className="muted">
+              Sign in on this computer and your other ones, and Slipstra keeps your apps, settings
+              and files the same on all of them. Everything is encrypted before it leaves this
+              computer.
+            </p>
+            <button type="button" className="btn-primary" onClick={onSignIn}>
+              Sign in
+            </button>
+          </div>
+        </Card>
+      </div>
+    </>
+  );
+}
+
+function SignIn({ onSignedIn }: { onSignedIn: (recoveryCode: string | null) => void }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
@@ -89,7 +91,7 @@ function SignIn({
           "sign_in_finish",
           { email, code, deviceName: name.trim() || "My computer" },
         );
-        onSignedIn(r.state, r.recoveryCode);
+        onSignedIn(r.recoveryCode);
       }
     } catch (err) {
       setError(String(err));
@@ -99,73 +101,84 @@ function SignIn({
   }
 
   return (
-    <section className="panel">
-      <h2>Sign in to sync</h2>
-      <p className="muted">
-        Your setup is encrypted on this computer before it leaves. Slipstra can't read it.
-      </p>
-      <form className="form" onSubmit={submit}>
-        <label>
-          Email
-          <input
-            type="email"
-            required
-            value={email}
-            disabled={sent}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </label>
-        {sent && (
-          <>
-            <label>
-              Code from the email
-              <input
-                inputMode="numeric"
-                pattern="[0-9]{6}"
-                required
-                value={code}
-                onChange={(e) => setCode(e.target.value.trim())}
-              />
-            </label>
-            <label>
-              Name for this computer
-              <input placeholder="Laptop" value={name} onChange={(e) => setName(e.target.value)} />
-            </label>
-          </>
-        )}
-        {error && <p className="error">{error}</p>}
-        <button type="submit" className="btn-primary" disabled={busy}>
-          {sent ? "Sign in" : "Email me a code"}
-        </button>
-      </form>
-    </section>
+    <Card title="Sign in">
+      <div className="card-body">
+        <p className="muted">
+          Your setup is encrypted on this computer before it leaves. Slipstra can't read it.
+        </p>
+        <form className="form" onSubmit={submit}>
+          <label>
+            Email
+            <input
+              type="email"
+              required
+              value={email}
+              disabled={sent}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </label>
+          {sent && (
+            <>
+              <label>
+                Code from the email
+                <input
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  required
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.trim())}
+                />
+              </label>
+              <label>
+                Name for this computer
+                <input
+                  placeholder="Laptop"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+            </>
+          )}
+          {error && <p className="error">{error}</p>}
+          <button type="submit" className="btn-primary" disabled={busy}>
+            {sent ? "Sign in" : "Email me a code"}
+          </button>
+        </form>
+      </div>
+    </Card>
   );
 }
 
 function RecoveryCode({ code, onDone }: { code: string; onDone: () => void }) {
   const [saved, setSaved] = useState(false);
   return (
-    <section className="panel">
-      <h2>Save your recovery code</h2>
-      <p>
-        If you lose every computer signed in to Slipstra, this code is the only way back into your
-        synced setup. Not even Slipstra can recover it. It's shown only once.
-      </p>
-      <pre className="code">{code}</pre>
-      <label className="check">
-        <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />I
-        wrote it down or saved it in my password manager
-      </label>
-      <button type="button" className="btn-primary" disabled={!saved} onClick={onDone}>
-        Continue
-      </button>
-    </section>
+    <Card title="Save your recovery code">
+      <div className="card-body">
+        <p>
+          If you lose every computer signed in to Slipstra, this code is the only way back into your
+          synced setup. Not even Slipstra can recover it. It's shown only once.
+        </p>
+        <pre className="code">{code}</pre>
+        <label className="check">
+          <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />I
+          wrote it down or saved it in my password manager
+        </label>
+        <button type="button" className="btn-primary" disabled={!saved} onClick={onDone}>
+          Continue
+        </button>
+      </div>
+    </Card>
   );
 }
 
 function Waiting({ account, onDone }: { account: AccountState; onDone: () => void }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const id = setInterval(onDone, 4000);
+    return () => clearInterval(id);
+  }, [onDone]);
 
   async function recover(e: FormEvent) {
     e.preventDefault();
@@ -178,242 +191,193 @@ function Waiting({ account, onDone }: { account: AccountState; onDone: () => voi
   }
 
   return (
-    <section className="panel">
-      <h2>Approve this computer</h2>
-      <p>
-        On a computer you already use, open Slipstra, go to Devices and approve the one showing:
-      </p>
-      <p className="fingerprint">{account.fingerprint}</p>
-      <p className="muted">This page updates by itself once it's approved.</p>
-      <details>
-        <summary>No other computer? Use your recovery code</summary>
-        <form className="form" onSubmit={recover}>
-          <input
-            placeholder="XXXXX-XXXXX-…"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-          />
-          {error && <p className="error">{error}</p>}
-          <button type="submit" className="btn-secondary">
-            Approve with recovery code
-          </button>
-        </form>
-      </details>
-    </section>
+    <Card title="Approve this computer">
+      <div className="card-body">
+        <p>
+          On a computer you already use, open Slipstra, go to Devices and approve the one showing:
+        </p>
+        <p className="fingerprint">{account.fingerprint}</p>
+        <p className="muted">This page updates by itself once it's approved.</p>
+        <details>
+          <summary>No other computer? Use your recovery code</summary>
+          <form className="form" onSubmit={recover} style={{ marginTop: 12 }}>
+            <input
+              placeholder="XXXXX-XXXXX-…"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
+            {error && <p className="error">{error}</p>}
+            <button type="submit" className="btn-secondary">
+              Approve with recovery code
+            </button>
+          </form>
+        </details>
+      </div>
+    </Card>
   );
 }
 
-function DeviceList({ account, onSignedOut }: { account: AccountState; onSignedOut: () => void }) {
-  const [devices, setDevices] = useState<DeviceSummary[]>([]);
+function DeviceCard({ shared }: { shared: Shared }) {
+  const [error, setError] = useState<string | null>(null);
+  async function signOut() {
+    setError(null);
+    try {
+      await invoke("sign_out");
+      shared.reload();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  return (
+    <>
+      <Card
+        title="Devices"
+        count={shared.devices.length}
+        actions={
+          <button type="button" className="btn-secondary btn-small" onClick={signOut}>
+            Sign out of this computer
+          </button>
+        }
+      >
+        <DeviceTable devices={shared.devices} shared={shared} manage />
+        <div className="card-foot">
+          <span>
+            To add a computer, install Slipstra on it and sign in as {shared.account?.email}. It
+            shows up here for you to approve.
+          </span>
+        </div>
+      </Card>
+      {error && <div className="banner danger">{error}</div>}
+    </>
+  );
+}
+
+/** The computers on the account, with approve and remove when `manage` is set. */
+export function DeviceTable({
+  devices,
+  shared,
+  manage,
+}: {
+  devices: DeviceSummary[];
+  shared: Shared;
+  manage?: boolean;
+}) {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    invoke<DeviceSummary[]>("devices").then(setDevices, (e) => setError(String(e)));
-  }, []);
-
-  useEffect(() => {
-    load();
-    const id = setInterval(load, 5000);
-    return () => clearInterval(id);
-  }, [load]);
-
-  async function run(cmd: string, deviceId?: string) {
+  async function run(cmd: string, deviceId: string) {
     setError(null);
     try {
-      await invoke(cmd, deviceId ? { deviceId } : {});
+      await invoke(cmd, { deviceId });
       setConfirming(null);
-      if (cmd === "sign_out") onSignedOut();
-      else load();
+      shared.reload();
     } catch (e) {
       setError(String(e));
     }
   }
 
   return (
-    <section className="panel">
-      <h2>Your computers</h2>
-      <p className="muted">Signed in as {account.email}</p>
-      {error && <p className="error">{error}</p>}
-      <ul className="list devices">
-        {devices.map((d) => (
-          <li key={d.id}>
-            <div>
-              <strong>{d.name}</strong> <span className="muted">· {d.os}</span>
-              {d.thisDevice && <span className="muted"> · this computer</span>}
-            </div>
-            {d.status === "pending" && confirming !== d.id && (
-              <button type="button" className="btn-primary" onClick={() => setConfirming(d.id)}>
-                Approve
-              </button>
-            )}
-            {d.status === "pending" && confirming === d.id && (
-              <div className="confirm">
-                <span>
-                  Does that computer show <strong>{d.fingerprint}</strong>?
+    <>
+      <table className="t">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Operating system</th>
+            <th>Key</th>
+            <th>Added</th>
+            <th className="right">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {devices.map((d) => (
+            <tr key={d.id}>
+              <td>
+                <span className="name-cell">
+                  <Icon name={osIcon(d.os)} size={15} />
+                  {d.name}
+                  {d.thisDevice && <Tag>This computer</Tag>}
                 </span>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => run("approve_device", d.id)}
-                >
-                  Yes, approve
-                </button>
-                <button type="button" className="btn-secondary" onClick={() => setConfirming(null)}>
-                  No
-                </button>
-              </div>
-            )}
-            {d.status === "approved" && !d.thisDevice && (
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => run("revoke_device", d.id)}
-              >
-                Sign out
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-      <button type="button" className="btn-secondary" onClick={() => run("sign_out")}>
-        Sign out of this computer
-      </button>
-    </section>
+              </td>
+              <td>{osName(d.os)}</td>
+              <td className="mono">{d.fingerprint}</td>
+              <td className="muted-cell">{when(d.createdAt)}</td>
+              <td className="right">
+                {d.status === "pending" && confirming !== d.id && (
+                  <span className="row" style={{ justifyContent: "flex-end" }}>
+                    <Status tone="warn">Waiting</Status>
+                    <button
+                      type="button"
+                      className="btn-primary btn-small"
+                      onClick={() => setConfirming(d.id)}
+                    >
+                      Approve
+                    </button>
+                  </span>
+                )}
+                {d.status === "pending" && confirming === d.id && (
+                  <span className="row" style={{ justifyContent: "flex-end" }}>
+                    <span className="muted">Shows {d.fingerprint}?</span>
+                    <button
+                      type="button"
+                      className="btn-primary btn-small"
+                      onClick={() => run("approve_device", d.id)}
+                    >
+                      Yes, approve
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-small"
+                      onClick={() => setConfirming(null)}
+                    >
+                      No
+                    </button>
+                  </span>
+                )}
+                {d.status === "approved" && (!manage || d.thisDevice) && (
+                  <Status tone="ok">Synced</Status>
+                )}
+                {d.status === "approved" && manage && !d.thisDevice && confirming !== d.id && (
+                  <span className="row" style={{ justifyContent: "flex-end" }}>
+                    <Status tone="ok">Synced</Status>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-small"
+                      onClick={() => setConfirming(d.id)}
+                    >
+                      Remove
+                    </button>
+                  </span>
+                )}
+                {d.status === "approved" && manage && !d.thisDevice && confirming === d.id && (
+                  <span className="row" style={{ justifyContent: "flex-end" }}>
+                    <span className="muted">Stop syncing it?</span>
+                    <button
+                      type="button"
+                      className="btn-primary btn-small"
+                      onClick={() => run("revoke_device", d.id)}
+                    >
+                      Remove
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-small"
+                      onClick={() => setConfirming(null)}
+                    >
+                      Cancel
+                    </button>
+                  </span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {error && <div className="card-foot error">{error}</div>}
+    </>
   );
 }
 
-/** Pick what from this computer goes to the others. Unticking stops syncing; nothing is
- * uninstalled. */
-function WhatToSync() {
-  const [candidates, setCandidates] = useState<ShareCandidate[] | null>(null);
-  const [ticked, setTicked] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
-
-  const load = useCallback(() => {
-    invoke<ShareCandidate[]>("share_candidates").then(
-      (c) => {
-        setCandidates(c);
-        setTicked(new Set(c.filter((x) => x.synced).map((x) => x.item.id)));
-      },
-      (e) => setError(String(e)),
-    );
-  }, []);
-
-  useEffect(load, [load]);
-
-  if (!candidates) {
-    return (
-      <section className="panel">
-        <h2>What to sync</h2>
-        <p className="muted">{error ?? "Looking at this computer…"}</p>
-      </section>
-    );
-  }
-
-  const add = candidates.filter((c) => !c.synced && ticked.has(c.item.id));
-  const stop = candidates.filter((c) => c.synced && !ticked.has(c.item.id));
-  const toggle = (id: string) => {
-    const next = new Set(ticked);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setTicked(next);
-    setSaved(null);
-  };
-
-  async function save() {
-    setBusy(true);
-    setError(null);
-    try {
-      if (add.length) await invoke("set_synced", { items: add.map((c) => c.item), synced: true });
-      if (stop.length)
-        await invoke("set_synced", { items: stop.map((c) => c.item), synced: false });
-      setSaved(
-        `Saved. ${add.length} started and ${stop.length} stopped syncing. Your other computers pick this up in a few seconds.`,
-      );
-      load();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const groups = [
-    "Look",
-    "Settings",
-    "Apps",
-    "App settings",
-    "Games",
-    "Game saves",
-    "Extensions",
-    "Bookmarks",
-    "Fonts",
-    "Dotfiles",
-  ] as const;
-  return (
-    <section className="panel">
-      <h2>What to sync</h2>
-      <p className="muted">
-        Ticked items go to your other computers, even ones on a different system: an app that
-        doesn't run there is swapped for its closest match, like CotEditor on a Mac for Notepad++.
-        Shell startup files stay on the same system. Games are installed through Steam. Game saves
-        follow you as you play, and wait while the game is open, as bookmarks wait for the browser.
-        Unticking stops syncing and never uninstalls.
-      </p>
-      {candidates.length === 0 && (
-        <p className="muted">Nothing on this computer that Slipstra can sync yet.</p>
-      )}
-      {groups.map((g) => {
-        const rows = candidates.filter((c) => c.group === g);
-        if (!rows.length) return null;
-        return (
-          <div key={g}>
-            <h3>{g}</h3>
-            <ul className="list share">
-              {rows.map((c) => (
-                <li key={c.item.id}>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={ticked.has(c.item.id)}
-                      onChange={() => toggle(c.item.id)}
-                    />{" "}
-                    {c.label}
-                    {c.detail && <span className="muted"> · {c.detail}</span>}
-                  </label>
-                </li>
-              ))}
-            </ul>
-          </div>
-        );
-      })}
-      {error && <p className="error">{error}</p>}
-      {saved && <p className="muted">{saved}</p>}
-      <div className="row">
-        <button
-          type="button"
-          className="btn-primary"
-          onClick={save}
-          disabled={busy || (!add.length && !stop.length)}
-        >
-          {busy ? "Saving…" : "Save"}
-        </button>
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={() => setTicked(new Set(candidates.map((c) => c.item.id)))}
-        >
-          Tick all
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function itemName(item: SyncItem): string {
+export function itemName(item: SyncItem): string {
   const name = item.value.name;
   if (typeof name === "string") return name;
   if (item.id.startsWith("app_config:")) return `${item.value.app} ${item.value.file}`;
@@ -462,7 +426,9 @@ function madeOn(version: string | undefined, names: Map<string, string>): string
 }
 
 /** Changes two computers made at once. The newest is in use; the other can be picked. */
-function Conflicts() {
+
+/** Changes two computers made at once. The newest is in use; the other can be picked. */
+export function Conflicts() {
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [names, setNames] = useState<Map<string, string>>(new Map());
   const [busy, setBusy] = useState<string | null>(null);
@@ -497,116 +463,54 @@ function Conflicts() {
 
   if (conflicts.length === 0 && !error) return null;
   return (
-    <section className="panel">
-      <h2>Changed in two places at once</h2>
-      <p className="muted">
-        Two of your computers changed these at the same time. The newest change is in use
-        everywhere. Pick the other one if that's what you meant.
-      </p>
-      <ul className="list conflicts">
-        {conflicts.map((c) => {
-          const name = c.current ? itemName(c.current) : itemName(c.lost);
-          return (
-            <li key={c.id}>
-              <div>
-                <strong>{name}</strong>
-                <div className="muted">
-                  In use: {describe(c.current)} · from {madeOn(c.current?.version, names)}
-                </div>
-                <div className="muted">
-                  Other: {describe(c.lost)} · from {madeOn(c.lost.version, names)}
-                </div>
-              </div>
-              <div className="actions">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={busy === c.id}
-                  onClick={() => resolve(c.id, false)}
-                >
-                  Keep
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={busy === c.id}
-                  onClick={() => resolve(c.id, true)}
-                >
-                  Use the other
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {error && <p className="error">{error}</p>}
-    </section>
+    <Card title="Changed in two places at once" count={conflicts.length}>
+      <table className="t">
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th>In use</th>
+            <th>Other version</th>
+            <th className="right" />
+          </tr>
+        </thead>
+        <tbody>
+          {conflicts.map((c) => (
+            <tr key={c.id}>
+              <td className="strong">{c.current ? itemName(c.current) : itemName(c.lost)}</td>
+              <td>
+                {describe(c.current)}{" "}
+                <span className="muted">· {madeOn(c.current?.version, names)}</span>
+              </td>
+              <td>
+                {describe(c.lost)} <span className="muted">· {madeOn(c.lost.version, names)}</span>
+              </td>
+              <td className="right">
+                <span className="row" style={{ justifyContent: "flex-end" }}>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-small"
+                    disabled={busy === c.id}
+                    onClick={() => resolve(c.id, false)}
+                  >
+                    Keep
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary btn-small"
+                    disabled={busy === c.id}
+                    onClick={() => resolve(c.id, true)}
+                  >
+                    Use the other
+                  </button>
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {error && <div className="card-foot error">{error}</div>}
+    </Card>
   );
 }
 
-/** Synced items, with "keep this computer as it is" for each. */
-function OnThisComputer() {
-  const [data, setData] = useState<SyncedItems | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(() => {
-    invoke<SyncedItems>("synced_items").then(setData, (e) => setError(String(e)));
-  }, []);
-
-  useEffect(() => {
-    load();
-    const id = setInterval(load, 5000);
-    return () => clearInterval(id);
-  }, [load]);
-
-  if (!data) return null;
-  const mine = (i: SyncItem) =>
-    i.scope.layer === "device" && i.scope.deviceId === data.deviceId && !i.deleted;
-  const shared = data.items.filter(
-    (i) =>
-      i.scope.layer !== "device" &&
-      !i.deleted &&
-      i.category !== "conflict" &&
-      i.category !== "clipboard",
-  );
-  const ids = [...new Set(shared.map((i) => i.id))];
-
-  async function setKept(id: string, skip: boolean) {
-    setError(null);
-    try {
-      await invoke("skip_items", { itemIds: [id], skip });
-      load();
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  return (
-    <section className="panel">
-      <h2>On this computer</h2>
-      <p className="muted">
-        Keep this computer as it is for any item, and changes from your other computers stop
-        applying here. Undoing a synced change does this for you.
-      </p>
-      {ids.length === 0 && <p className="muted">Nothing is synced yet.</p>}
-      <ul className="list devices">
-        {ids.map((id) => {
-          const item = shared.find((i) => i.id === id) as SyncItem;
-          const kept = data.items.find((i) => i.id === id && mine(i));
-          return (
-            <li key={id}>
-              <div>
-                <strong>{itemName(item)}</strong>{" "}
-                <span className="muted">· {kept ? "kept as it is here" : "syncing"}</span>
-              </div>
-              <button type="button" className="btn-secondary" onClick={() => setKept(id, !kept)}>
-                {kept ? "Sync here again" : "Keep as it is"}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {error && <p className="error">{error}</p>}
-    </section>
-  );
-}
+export type { SyncItem };

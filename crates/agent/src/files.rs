@@ -31,6 +31,9 @@ fn is_file(item: &Item) -> bool {
         || item
             .id
             .starts_with(slipstra_apply::appliers::bookmarks::PREFIX)
+        || item
+            .id
+            .starts_with(slipstra_apply::appliers::ssh_key::PREFIX)
 }
 
 /// Turn `localPath` (a file on this computer, as Share offers it) into the file's content,
@@ -64,6 +67,26 @@ fn read_local(item: &mut Item) -> Result<(), String> {
     let text = (item.category != Category::Font)
         .then(|| String::from_utf8(bytes.clone()).ok())
         .flatten();
+    // SSH keys are copied byte for byte.
+    let home = slipstra_apply::paths::home()
+        .filter(|_| {
+            !item
+                .id
+                .starts_with(slipstra_apply::appliers::ssh_key::PREFIX)
+        })
+        .map(|h| h.to_string_lossy().into_owned());
+    let text = text.map(|t| {
+        match home
+            .as_deref()
+            .and_then(|h| slipstra_core::template::make(&t, h))
+        {
+            Some(templated) => {
+                item.value.insert("template".into(), true.into());
+                templated
+            }
+            None => t,
+        }
+    });
     match text {
         Some(t) => item.value.insert("content".into(), t.into()),
         None => item.value.insert(

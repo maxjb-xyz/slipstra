@@ -282,6 +282,8 @@ struct FakeShell {
     calls: Mutex<Vec<String>>,
     answers: Mutex<BTreeMap<String, Output>>,
     missing: Mutex<Vec<String>>,
+    /// What `launch` reports; it opens by default.
+    falls_over: Mutex<bool>,
 }
 
 impl FakeShell {
@@ -304,6 +306,19 @@ impl Shell for FakeShell {
     /// Every program is here unless it's listed in `missing`, whatever this computer has.
     fn has(&self, program: &str) -> bool {
         !self.missing.lock().unwrap().iter().any(|m| m == program)
+    }
+
+    fn launch(
+        &self,
+        program: &str,
+        args: &[&str],
+        _wait: std::time::Duration,
+    ) -> std::io::Result<bool> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("launch {program} {}", args.join(" ")));
+        Ok(!*self.falls_over.lock().unwrap())
     }
 
     fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
@@ -943,4 +958,183 @@ fn system_packages_go_through_the_elevated_helper() {
     // Without the helper (a development build), there's no way to install Git here.
     let bare = Packages::new(Os::Linux, shell, catalog());
     assert!(bare.check(&Action::Add, &git).is_err());
+}
+
+#[test]
+fn an_update_that_wont_open_goes_back_to_the_old_commit() {
+    use crate::appliers::update::{item as update, Updates};
+    let f = fixture();
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        "flatpak info --user --show-commit com.visualstudio.code",
+        true,
+        "abc123\n",
+    );
+    *shell.falls_over.lock().unwrap() = true;
+    let e = Engine::new(
+        vec![Box::new(Updates::new(Os::Linux, shell.clone(), catalog()))],
+        Timeline::open(&f.data).unwrap(),
+    );
+    let entry = e.run_once(&update("vscode"), "desktop").unwrap();
+    assert!(
+        matches!(entry.kind, EntryKind::RolledBack { ref error } if error.contains("didn't open"))
+    );
+    let calls = shell.calls();
+    assert!(
+        calls.contains(&"flatpak update --user -y --noninteractive com.visualstudio.code".into())
+    );
+    assert!(calls.contains(&"launch flatpak run com.visualstudio.code".into()));
+    assert!(calls.contains(
+        &"flatpak update --user -y --noninteractive --commit=abc123 com.visualstudio.code".into()
+    ));
+
+    // One that opens stays, and undo takes it back to the old commit too.
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        "flatpak info --user --show-commit com.visualstudio.code",
+        true,
+        "abc123",
+    );
+    let e = Engine::new(
+        vec![Box::new(Updates::new(Os::Linux, shell.clone(), catalog()))],
+        Timeline::open(&f.data).unwrap(),
+    );
+    let entry = e.run_once(&update("vscode"), "desktop").unwrap();
+    assert_eq!(entry.kind, EntryKind::Applied);
+    assert_eq!(
+        entry.steps[0].description,
+        "update Visual Studio Code with Flatpak and check it opens"
+    );
+    e.undo(&entry.id).unwrap();
+    assert!(shell.calls().iter().any(|c| c.contains("--commit=abc123")));
+}
+
+#[test]
+fn lists_updates_for_catalog_apps_only() {
+    use crate::appliers::update::Updates;
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        "flatpak remote-ls --user --updates --columns=application,version",
+        true,
+        "com.visualstudio.code\t1.96.0\norg.example.NotInCatalog\t2.0\n",
+    );
+    shell.answer(
+        "flatpak list --user --app --columns=application,version",
+        true,
+        "com.visualstudio.code\t1.95.0\n",
+    );
+    let u = Updates::new(Os::Linux, shell, catalog());
+    let got = u.available();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].app, "vscode");
+    assert_eq!(got[0].current.as_deref(), Some("1.95.0"));
+    assert_eq!(got[0].latest.as_deref(), Some("1.96.0"));
+    assert!(got[0].can_roll_back);
+}
+
+#[test]
+fn cargo_and_npm_globals_install_and_undo() {
+    use crate::appliers::dev_tool::DevTools;
+    let shell = Arc::new(FakeShell::default());
+    shell.answer("cargo install --list", true, "bat v0.24.0:\n    bat\n");
+    let tools = DevTools::new(Os::Linux, shell.clone());
+    let watch = item(
+        "tool:cargo:cargo-watch",
+        Category::Dev,
+        json!({ "manager": "cargo", "name": "cargo-watch" }),
+    );
+    assert_eq!(
+        tools.describe(&Action::Add, &watch),
+        "cargo install cargo-watch"
+    );
+    let before = tools.capture(&watch).unwrap();
+    tools.apply(&watch).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"cargo install --locked cargo-watch".into()));
+    shell.answer(
+        "cargo install --list",
+        true,
+        "bat v0.24.0:\n    bat\ncargo-watch v8.5.2:\n    cargo-watch\n",
+    );
+    tools.restore(&watch, &before).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"cargo uninstall cargo-watch".into()));
+
+    let bad = item(
+        "tool:npm:x",
+        Category::Dev,
+        json!({ "manager": "npm", "name": "--prefix=/etc" }),
+    );
+    assert!(tools.check(&Action::Add, &bad).is_err());
+    let win = DevTools::new(Os::Windows, shell.clone());
+    let ts = item(
+        "tool:npm:typescript",
+        Category::Dev,
+        json!({ "manager": "npm", "name": "typescript" }),
+    );
+    win.apply(&ts).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"npm.cmd install -g typescript".into()));
+}
+
+#[test]
+fn templated_files_get_this_computers_home_folder() {
+    let f = fixture();
+    let e = engine(&f, vec![]);
+    let mut gitconfig = file_item(
+        "dev:.gitconfig",
+        "~/.gitconfig",
+        "[include]\n  path = {{home}}/.gitconfig.local\n",
+    );
+    gitconfig.value.insert("template".into(), true.into());
+    e.apply(&[gitconfig], &ctx(), "test").unwrap();
+    let home = f.home.to_string_lossy().replace('\\', "/");
+    assert_eq!(
+        std::fs::read_to_string(f.home.join(".gitconfig")).unwrap(),
+        format!("[include]\n  path = {home}/.gitconfig.local\n")
+    );
+}
+
+#[test]
+fn ssh_keys_are_private_and_never_replace_another_key() {
+    use crate::appliers::ssh_key::SshKeys;
+    let f = fixture();
+    let keys = SshKeys::new(FileApplier::new(Some(f.home.clone())));
+    let key = item(
+        "ssh_key:id_ed25519",
+        Category::Dev,
+        json!({ "name": "id_ed25519", "content": "PRIVATE", "public": "ssh-ed25519 AAAA ada@mac" }),
+    );
+    let before = keys.capture(&key).unwrap();
+    keys.check(&Action::Add, &key).unwrap();
+    keys.apply(&key).unwrap();
+    let private = f.home.join(".ssh/id_ed25519");
+    assert_eq!(std::fs::read_to_string(&private).unwrap(), "PRIVATE");
+    assert_eq!(
+        std::fs::read_to_string(f.home.join(".ssh/id_ed25519.pub")).unwrap(),
+        "ssh-ed25519 AAAA ada@mac"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&private).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    keys.restore(&key, &before).unwrap();
+    assert!(!private.exists());
+
+    std::fs::write(&private, "ANOTHER").unwrap();
+    assert!(keys
+        .check(&Action::Add, &key)
+        .unwrap_err()
+        .contains("a different key"));
+    let bad = item(
+        "ssh_key:x",
+        Category::Dev,
+        json!({ "name": "../authorized_keys", "content": "x" }),
+    );
+    assert!(keys.check(&Action::Add, &bad).is_err());
 }

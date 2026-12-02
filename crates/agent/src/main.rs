@@ -8,6 +8,7 @@ mod helper;
 mod moving;
 mod saves;
 mod service;
+mod setups;
 mod sync;
 
 use std::sync::{Arc, Mutex};
@@ -254,6 +255,13 @@ async fn clip_entry(state: &State, id: &str) -> Option<slipstra_core::Item> {
     r.items().iter().find(|i| i.id == id && !i.deleted).cloned()
 }
 
+fn setups_answer(r: Result<serde_json::Value, String>) -> Response {
+    match r {
+        Ok(value) => Response::Setups { value },
+        Err(e) => error(e),
+    }
+}
+
 fn to_value<T: serde::Serialize>(v: &T) -> serde_json::Value {
     serde_json::to_value(v).unwrap_or_default()
 }
@@ -394,6 +402,33 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             }
             ok(sync::edit(&state, items).await)
         }
+        Request::Updates => {
+            let os = state.ctx.os;
+            match tokio::task::spawn_blocking(move || {
+                slipstra_apply::appliers::update::Updates::new(
+                    os,
+                    Arc::new(slipstra_apply::shell::System),
+                    slipstra_catalog::builtin(),
+                )
+                .available()
+            })
+            .await
+            {
+                Ok(list) => Response::Updates {
+                    updates: to_value(&list),
+                },
+                Err(e) => error(e),
+            }
+        }
+        Request::UpdateApp { app } => {
+            with_engine(state.clone(), move |e, _| {
+                let entry = e.run_once(&slipstra_apply::appliers::update::item(&app), "update")?;
+                Ok(Response::Entry {
+                    entry: to_value(&entry),
+                })
+            })
+            .await
+        }
         Request::Move => match moving::overview(&state).await {
             Ok(v) => Response::Move { overview: v },
             Err(e) => error(e),
@@ -404,6 +439,19 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
                 .map(|(item_id, app_id)| moving::Choice { item_id, app_id })
                 .collect();
             ok(moving::start(state.clone(), skip, choose).await)
+        }
+        Request::PublishPreview => setups_answer(setups::preview(&state).await),
+        Request::Publish {
+            title,
+            description,
+            skip,
+        } => setups_answer(setups::publish(&state, &title, &description, &skip).await),
+        Request::MySetups => setups_answer(setups::mine(&state).await),
+        Request::Unpublish { id } => ok(setups::unpublish(&state, &id).await),
+        Request::Discover { query } => setups_answer(setups::discover(&state, &query).await),
+        Request::Setup { link } => setups_answer(setups::show(&state, &link).await),
+        Request::TrySetup { link, skip } => {
+            setups_answer(setups::try_setup(&state, &link, &skip).await)
         }
         Request::Share => {
             let report = match tokio::task::spawn_blocking(slipstra_scan::scan).await {

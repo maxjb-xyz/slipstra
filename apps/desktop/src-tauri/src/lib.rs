@@ -252,6 +252,24 @@ async fn resolve_conflict(id: String, use_other: bool) -> Result<(), String> {
         .map(drop)
 }
 
+/// App updates offered for catalog apps installed here.
+#[tauri::command]
+async fn app_updates() -> Result<serde_json::Value, String> {
+    match ask(Request::Updates).await? {
+        Response::Updates { updates } => Ok(updates),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+/// Update one app safely; answers with its Timeline entry.
+#[tauri::command]
+async fn update_app(app: String) -> Result<serde_json::Value, String> {
+    match ask(Request::UpdateApp { app }).await? {
+        Response::Entry { entry } => Ok(entry),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
 /// The Move of a new computer: `{ stage, progress, steps, choices }`.
 #[tauri::command]
 async fn move_overview() -> Result<serde_json::Value, String> {
@@ -268,6 +286,61 @@ async fn move_start(skip: Vec<String>, choose: Vec<(String, String)>) -> Result<
     ask(Request::MoveStart { skip, choose }).await.map(drop)
 }
 
+async fn setups_ask(req: Request) -> Result<serde_json::Value, String> {
+    match ask(req).await? {
+        Response::Setups { value } => Ok(value),
+        Response::Ok => Ok(serde_json::Value::Null),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+/// What a setup page would share: `{ items }`.
+#[tauri::command]
+async fn publish_preview() -> Result<serde_json::Value, String> {
+    setups_ask(Request::PublishPreview).await
+}
+
+/// Publish a setup page; answers `{ id, url }`.
+#[tauri::command]
+async fn publish_setup(
+    title: String,
+    description: String,
+    skip: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    setups_ask(Request::Publish {
+        title,
+        description,
+        skip,
+    })
+    .await
+}
+
+#[tauri::command]
+async fn my_setups() -> Result<serde_json::Value, String> {
+    setups_ask(Request::MySetups).await
+}
+
+#[tauri::command]
+async fn unpublish_setup(id: String) -> Result<serde_json::Value, String> {
+    setups_ask(Request::Unpublish { id }).await
+}
+
+#[tauri::command]
+async fn discover(query: String) -> Result<serde_json::Value, String> {
+    setups_ask(Request::Discover { query }).await
+}
+
+/// A setup with the dry run of trying it here.
+#[tauri::command]
+async fn setup_show(link: String) -> Result<serde_json::Value, String> {
+    setups_ask(Request::Setup { link }).await
+}
+
+#[tauri::command]
+async fn setup_try(link: String, skip: Vec<String>) -> Result<serde_json::Value, String> {
+    setups_ask(Request::TrySetup { link, skip }).await
+}
+
 #[tauri::command]
 async fn agent_status() -> String {
     status_text().await
@@ -279,9 +352,9 @@ async fn status_text() -> String {
             slipstra_ipc::SyncState::InSync => "In sync".into(),
             slipstra_ipc::SyncState::Syncing => "Syncing".into(),
             slipstra_ipc::SyncState::Paused => "Paused".into(),
-            slipstra_ipc::SyncState::SignedOut => "Agent running, not signed in".into(),
+            slipstra_ipc::SyncState::SignedOut => "Not signed in".into(),
         },
-        _ => "Agent not running".into(),
+        _ => "Slipstra isn't running".into(),
     }
 }
 
@@ -322,7 +395,16 @@ pub fn run() {
             conflicts,
             resolve_conflict,
             move_overview,
+            app_updates,
+            update_app,
             move_start,
+            publish_preview,
+            publish_setup,
+            my_setups,
+            unpublish_setup,
+            discover,
+            setup_show,
+            setup_try,
             update_status,
             check_for_update,
             restart_to_update

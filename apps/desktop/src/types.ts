@@ -135,15 +135,19 @@ export interface ShareCandidate {
     | "Look"
     | "Settings"
     | "Apps"
+    | "Developer tools"
     | "App settings"
     | "Games"
     | "Game saves"
     | "Extensions"
     | "Bookmarks"
     | "Fonts"
-    | "Dotfiles";
+    | "Dotfiles"
+    | "SSH keys";
   detail?: string;
   synced: boolean;
+  /** SSH keys: only synced when ticked one by one. */
+  sensitive?: boolean;
 }
 
 export interface ClipboardState {
@@ -184,4 +188,38 @@ export interface MoveOverview {
     canChoose: boolean;
   }[];
   choices: { id: string; name: string }[];
+}
+
+/** An app update (crates/apply/src/appliers/update.rs AppUpdate). */
+export interface AppUpdate {
+  app: string;
+  name: string;
+  manager: string;
+  current: string | null;
+  latest: string | null;
+  canRollBack: boolean;
+}
+
+/** An item on a public setup page (apps/api/src/setups.ts). */
+export interface PublicItem {
+  id: string;
+  category: string;
+  label: string;
+  value: Record<string, unknown>;
+}
+
+/** A published setup. Discover lists them without their items. */
+export interface PublishedSetup {
+  id: string;
+  title: string;
+  description: string;
+  items?: PublicItem[];
+  itemCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A setup with the dry run of trying it on this computer. */
+export interface SetupWithPlan extends PublishedSetup {
+  steps: MoveOverview["steps"];
 }

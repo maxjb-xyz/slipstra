@@ -99,6 +99,13 @@ pub enum Request {
     Shutdown,
     /// Changes two computers made at once, newest first.
     Conflicts,
+    /// App updates the package managers offer for catalog apps installed here.
+    Updates,
+    /// Update one app safely: snapshot its version, update, check it opens, and put it back
+    /// if it doesn't. Answers with the Timeline entry.
+    UpdateApp {
+        app: String,
+    },
     /// The Move of a new computer: whether it's waiting for review, the dry run, progress.
     Move,
     /// Start the Move: keep `skip` item ids off this computer, and install each chosen
@@ -108,6 +115,37 @@ pub enum Request {
         skip: Vec<String>,
         #[serde(default)]
         choose: Vec<(String, String)>,
+    },
+    /// What publishing a setup page would share from this computer's synced setup.
+    PublishPreview,
+    /// Publish a setup page, leaving out `skip` item ids. Answers with `{ id, url }`.
+    Publish {
+        title: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        skip: Vec<String>,
+    },
+    /// The setup pages this account published.
+    MySetups,
+    /// Take a published setup page down.
+    Unpublish {
+        id: String,
+    },
+    /// Discover: published setups, newest first, matching `query` in the title.
+    Discover {
+        #[serde(default)]
+        query: String,
+    },
+    /// A published setup, by id or link, with a dry run of trying it here.
+    Setup {
+        link: String,
+    },
+    /// Bring a published setup to this computer only, leaving out `skip` item ids.
+    TrySetup {
+        link: String,
+        #[serde(default)]
+        skip: Vec<String>,
     },
     /// Settle a conflict on every computer: keep what won, or use the other version.
     ResolveConflict {
@@ -174,6 +212,10 @@ pub enum Response {
     Conflicts {
         conflicts: serde_json::Value,
     },
+    /// `slipstra_apply::appliers::update::AppUpdate` list.
+    Updates {
+        updates: serde_json::Value,
+    },
     /// `{ stage, progress, steps, choices }`, see the agent's `moving` module.
     Move {
         overview: serde_json::Value,
@@ -181,6 +223,10 @@ pub enum Response {
     /// `slipstra_scan::share::Candidate` list.
     Share {
         candidates: serde_json::Value,
+    },
+    /// Setup pages: a preview, a published link, a list or one setup with its dry run.
+    Setups {
+        value: serde_json::Value,
     },
     Ok,
     Error {

@@ -1,6 +1,17 @@
 # Releasing Slipstra
 
-## Once
+## Once: the API
+
+The app needs the API running on Cloudflare before anyone can sign in. From `apps/api`, signed in with `npx wrangler login`:
+
+1. `npx wrangler d1 create slipstra` and put the `database_id` it prints into `wrangler.jsonc`.
+2. `npx wrangler r2 bucket create slipstra-blobs`, then the lifecycle rule noted in `wrangler.jsonc`.
+3. Sign-in codes are emailed with Resend: verify the sending domain in Resend, set `EMAIL_FROM` in `wrangler.jsonc` to an address on it, and `npx wrangler secret put RESEND_API_KEY`.
+4. `npx wrangler d1 migrations apply DB --remote`, then `npx wrangler deploy`. Note the URL it prints (or add a custom domain): that's `SLIPSTRA_API_URL` below.
+
+Run step 4 again whenever `apps/api` changes; migrations only apply once.
+
+## Once: the app
 
 1. Make the updater key pair: `pnpm --filter @slipstra/desktop tauri signer generate -w slipstra-updater.key`. Keep the private key and its password somewhere safe: without them, installed apps can't be updated again.
 2. In the repository's GitHub settings:

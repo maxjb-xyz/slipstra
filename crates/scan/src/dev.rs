@@ -15,6 +15,17 @@ pub struct DevSetup {
     pub git_name: Option<String>,
     pub git_email: Option<String>,
     pub tools: Vec<String>,
+    /// Packages installed with `cargo install` and `npm install -g`.
+    pub globals: Vec<GlobalPackage>,
+    /// SSH key pairs in `~/.ssh` (names only), offered one by one and never by default.
+    pub ssh_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct GlobalPackage {
+    /// `cargo` or `npm`.
+    pub manager: String,
+    pub name: String,
 }
 
 /// Paths relative to the home folder that commonly hold a developer's configuration.
@@ -80,6 +91,7 @@ const TOOLS: &[&str] = &[
     "rg",
     "jq",
     "wrangler",
+    "pwsh",
 ];
 
 pub fn scan() -> DevSetup {
@@ -89,8 +101,10 @@ pub fn scan() -> DevSetup {
         tools: tools_on_path(std::env::var_os("PATH").as_deref()),
         ..Default::default()
     };
+    setup.globals = globals(&setup.tools);
     if let Some(home) = home {
         setup.dotfiles = dotfiles_in(&home);
+        setup.ssh_keys = ssh_keys_in(&home.join(".ssh"));
         if let Ok(text) = std::fs::read_to_string(home.join(".gitconfig")) {
             let (name, email) = parse_git_identity(&text);
             setup.git_name = name;
@@ -124,6 +138,21 @@ pub fn dotfiles_in(home: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Private keys in an `.ssh` folder: files with a matching `.pub` next to them.
+pub fn ssh_keys_in(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return vec![];
+    };
+    let mut out: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|n| !n.ends_with(".pub") && !n.starts_with('.'))
+        .filter(|n| dir.join(n).is_file() && dir.join(format!("{n}.pub")).is_file())
+        .collect();
+    out.sort();
+    out
+}
+
 /// Known tools found on `PATH`.
 pub fn tools_on_path(path: Option<&std::ffi::OsStr>) -> Vec<String> {
     let Some(path) = path else { return vec![] };
@@ -144,6 +173,76 @@ pub fn tools_on_path(path: Option<&std::ffi::OsStr>) -> Vec<String> {
         })
         .map(|t| t.to_string())
         .collect()
+}
+
+fn output(cmd: &str, args: &[&str]) -> Option<String> {
+    let mut c = std::process::Command::new(cmd);
+    c.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let out = c.output().ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn globals(tools: &[String]) -> Vec<GlobalPackage> {
+    let has = |t: &str| tools.iter().any(|x| x == t);
+    let mut out = Vec::new();
+    if has("cargo") {
+        if let Some(text) = output("cargo", &["install", "--list"]) {
+            out.extend(
+                parse_cargo_installs(&text)
+                    .into_iter()
+                    .map(|name| GlobalPackage {
+                        manager: "cargo".into(),
+                        name,
+                    }),
+            );
+        }
+    }
+    if has("npm") {
+        let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+        if let Some(text) = output(npm, &["ls", "-g", "--depth=0", "--json"]) {
+            out.extend(
+                parse_npm_globals(&text)
+                    .into_iter()
+                    .map(|name| GlobalPackage {
+                        manager: "npm".into(),
+                        name,
+                    }),
+            );
+        }
+    }
+    out
+}
+
+/// Crate names from `cargo install --list`: unindented `name v1.2.3:` lines.
+pub fn parse_cargo_installs(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| !l.starts_with(char::is_whitespace))
+        .filter_map(|l| l.split_whitespace().next())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Package names from `npm ls -g --depth=0 --json`, without npm's own.
+pub fn parse_npm_globals(text: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+        return vec![];
+    };
+    v["dependencies"]
+        .as_object()
+        .map(|deps| {
+            deps.keys()
+                .filter(|k| !matches!(k.as_str(), "npm" | "corepack"))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// `[user] name` and `email` from a `.gitconfig`.
@@ -174,6 +273,31 @@ mod tests {
             parse_git_identity(text),
             (Some("Ada Lovelace".into()), Some("ada@example.com".into()))
         );
+    }
+
+    #[test]
+    fn finds_ssh_key_pairs_only() {
+        let d = tempfile::tempdir().unwrap();
+        for f in [
+            "id_ed25519",
+            "id_ed25519.pub",
+            "config",
+            "known_hosts",
+            "work",
+            "work.pub",
+            "lonely.pub",
+        ] {
+            std::fs::write(d.path().join(f), "x").unwrap();
+        }
+        assert_eq!(ssh_keys_in(d.path()), ["id_ed25519", "work"]);
+    }
+
+    #[test]
+    fn parses_global_packages() {
+        let cargo = "ripgrep v14.1.0:\n    rg\ncargo-watch v8.5.2:\n    cargo-watch\n";
+        assert_eq!(parse_cargo_installs(cargo), ["ripgrep", "cargo-watch"]);
+        let npm = r#"{"name":"lib","dependencies":{"npm":{},"corepack":{},"typescript":{"version":"5.6.0"},"@biomejs/biome":{}}}"#;
+        assert_eq!(parse_npm_globals(npm), ["@biomejs/biome", "typescript"]);
     }
 
     #[test]

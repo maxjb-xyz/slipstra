@@ -1,5 +1,6 @@
 id: powershell
 name: PowerShell
+commands: [pwsh]
 packages:
   winget: Microsoft.PowerShell
   brew_cask: powershell

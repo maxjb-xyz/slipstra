@@ -121,7 +121,17 @@ impl Applier for DarkMode {
         if *action == Action::Remove {
             return Ok(());
         }
-        Self::wanted(item).map(drop).map_err(|e| e.to_string())
+        Self::wanted(item).map_err(|e| e.to_string())?;
+        // Desktops other than GNOME (and its relatives) don't have this setting.
+        if self.os == Os::Linux
+            && !self
+                .shell
+                .run("gsettings", &["get", GNOME_SCHEMA, "color-scheme"])
+                .is_ok_and(|o| o.success)
+        {
+            return Err("this desktop doesn't use GNOME's light and dark setting".into());
+        }
+        Ok(())
     }
 
     fn capture(&self, _item: &Item) -> Result<Value> {

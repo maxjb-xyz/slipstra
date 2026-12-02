@@ -1,0 +1,6 @@
+id: deno
+name: Deno
+commands: [deno]
+packages:
+  winget: DenoLand.Deno
+  brew: deno

@@ -1,5 +1,6 @@
 id: nodejs
 name: Node.js
+commands: [node]
 packages:
   winget: OpenJS.NodeJS.LTS
   brew: node

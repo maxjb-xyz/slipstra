@@ -19,6 +19,14 @@ import {
   VerifyBody,
 } from "./auth";
 import { blobKey, MAX_BLOB_BYTES } from "./blobs";
+import {
+  MAX_SETUPS_PER_ACCOUNT,
+  newSetupId,
+  type PublicItem,
+  PublishBody,
+  renderSetupPage,
+  SETUP_ID,
+} from "./setups";
 import { MANIFEST_KEY, releaseFileKey, withDownloadLinks } from "./updates";
 
 export { SyncHub } from "./sync-hub";
@@ -294,6 +302,130 @@ app.get("/v1/blobs/:kind/:id", async (c) => {
 });
 
 /** The newest release, for the app's updater. No release yet: 204, which means "up to date". */
+interface SetupRow {
+  id: string;
+  account_id: string;
+  title: string;
+  description: string;
+  items: string;
+  item_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+function publicSetup(r: SetupRow) {
+  return {
+    id: r.id,
+    title: r.title,
+    description: r.description,
+    items: JSON.parse(r.items) as PublicItem[],
+    itemCount: r.item_count,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+// Publish a setup page. Only an approved computer can; the items are checked one by one.
+app.post("/v1/setups", async (c) => {
+  const d = await approved(c);
+  if (d instanceof Response) return d;
+  const b = await body(c, PublishBody);
+  if (typeof b === "string") return error(c, 400, b);
+  const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM setups WHERE account_id = ?")
+    .bind(d.account_id)
+    .first<{ n: number }>();
+  if ((count?.n ?? 0) >= MAX_SETUPS_PER_ACCOUNT) {
+    return error(c, 409, `you can publish up to ${MAX_SETUPS_PER_ACCOUNT} setups`);
+  }
+  const id = newSetupId();
+  const now = Date.now();
+  await c.env.DB.prepare(
+    "INSERT INTO setups (id, account_id, title, description, items, item_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  )
+    .bind(
+      id,
+      d.account_id,
+      b.title,
+      b.description,
+      JSON.stringify(b.items),
+      b.items.length,
+      now,
+      now,
+    )
+    .run();
+  const url = new URL(`/s/${id}`, c.req.url).toString();
+  return c.json({ id, url });
+});
+
+// Your own published setups.
+app.get("/v1/setups/mine", async (c) => {
+  const d = await approved(c);
+  if (d instanceof Response) return d;
+  const rows = await c.env.DB.prepare(
+    "SELECT * FROM setups WHERE account_id = ? ORDER BY updated_at DESC",
+  )
+    .bind(d.account_id)
+    .all<SetupRow>();
+  return c.json({ setups: rows.results.map(publicSetup) });
+});
+
+// Discover: the newest setups, optionally matching a word in the title.
+app.get("/v1/setups", async (c) => {
+  const q = (c.req.query("q") ?? "").trim().slice(0, 60);
+  const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 30) || 30, 1), 50);
+  const rows = q
+    ? await c.env.DB.prepare(
+        "SELECT * FROM setups WHERE title LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT ?",
+      )
+        .bind(`%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`, limit)
+        .all<SetupRow>()
+    : await c.env.DB.prepare("SELECT * FROM setups ORDER BY updated_at DESC LIMIT ?")
+        .bind(limit)
+        .all<SetupRow>();
+  return c.json({
+    setups: rows.results.map((r) => {
+      const { items: _, ...rest } = publicSetup(r);
+      return rest;
+    }),
+  });
+});
+
+app.get("/v1/setups/:id", async (c) => {
+  const id = c.req.param("id");
+  if (!SETUP_ID.test(id)) return error(c, 404, "no such setup");
+  const row = await c.env.DB.prepare("SELECT * FROM setups WHERE id = ?")
+    .bind(id)
+    .first<SetupRow>();
+  if (!row) return error(c, 404, "no such setup");
+  return c.json(publicSetup(row));
+});
+
+app.delete("/v1/setups/:id", async (c) => {
+  const d = await approved(c);
+  if (d instanceof Response) return d;
+  const res = await c.env.DB.prepare("DELETE FROM setups WHERE id = ? AND account_id = ?")
+    .bind(c.req.param("id"), d.account_id)
+    .run();
+  if (!res.meta.changes) return error(c, 404, "no such setup of yours");
+  return c.json({ ok: true });
+});
+
+// The public page for a setup.
+app.get("/s/:id", async (c) => {
+  const id = c.req.param("id");
+  const row = SETUP_ID.test(id)
+    ? await c.env.DB.prepare("SELECT * FROM setups WHERE id = ?").bind(id).first<SetupRow>()
+    : null;
+  if (!row)
+    return c.html(
+      "<!DOCTYPE html><title>Not found</title><p>This setup isn't shared anymore.</p>",
+      404,
+    );
+  return c.html(renderSetupPage(publicSetup(row)), 200, {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+  });
+});
+
 app.get("/v1/updates/latest.json", async (c) => {
   const obj = await c.env.BLOBS.get(MANIFEST_KEY);
   if (!obj) return c.body(null, 204);

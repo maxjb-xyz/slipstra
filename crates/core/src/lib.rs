@@ -8,6 +8,7 @@ pub mod hlc;
 pub mod layers;
 pub mod plan;
 pub mod profile;
+pub mod template;
 
 pub use hlc::{Hlc, HlcClock};
 pub use profile::{Category, Item, Os, Profile, Scope, SubItem, SCHEMA_VERSION};

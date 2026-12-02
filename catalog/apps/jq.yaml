@@ -1,0 +1,7 @@
+id: jq
+name: jq
+commands: [jq]
+packages:
+  winget: jqlang.jq
+  brew: jq
+  apt: jq

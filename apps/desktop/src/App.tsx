@@ -1,157 +1,242 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Clipboard } from "./pages/Clipboard";
-import { Developer } from "./pages/Developer";
-import { Devices } from "./pages/Devices";
+import { Computers, SignInFirst } from "./pages/Devices";
+import { Discover } from "./pages/Discover";
+import { Home } from "./pages/Home";
 import { Move, useMove } from "./pages/Move";
 import { MySetup } from "./pages/MySetup";
 import { Settings } from "./pages/Settings";
 import { Timeline } from "./pages/Timeline";
-import type { ScanReport } from "./types";
+import { Updates } from "./pages/Updates";
+import type { AccountState, AppUpdate, DeviceSummary, SyncedItems } from "./types";
+import { Icon } from "./ui";
 
-const NAV = [
-  "Home",
-  "Move",
-  "My Setup",
-  "Devices",
-  "Timeline",
-  "Clipboard",
-  "Updates",
-  "Discover",
-  "Developer",
-  "Settings",
-] as const;
-type Page = (typeof NAV)[number];
+export type Page =
+  | "Overview"
+  | "Move"
+  | "My Setup"
+  | "Devices"
+  | "Timeline"
+  | "Clipboard"
+  | "Updates"
+  | "Discover"
+  | "Settings";
 
-export function App() {
-  const [page, setPage] = useState<Page>("Home");
-  const [report, setReport] = useState<ScanReport | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [agent, setAgent] = useState("Checking agent…");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const move = useMove();
-  const moving = move.overview?.stage === "review" || move.overview?.progress.running;
+const NAV: { page: Page; icon: string }[] = [
+  { page: "Overview", icon: "home" },
+  { page: "Move", icon: "move" },
+  { page: "My Setup", icon: "setup" },
+  { page: "Devices", icon: "devices" },
+  { page: "Timeline", icon: "clock" },
+  { page: "Clipboard", icon: "clipboard" },
+  { page: "Updates", icon: "download" },
+  { page: "Discover", icon: "compass" },
+];
 
-  useEffect(() => {
-    const tick = () => invoke<string>("agent_status").then(setAgent, () => {});
-    tick();
-    const id = setInterval(tick, 5000);
-    return () => clearInterval(id);
+/** What several pages show: the account, the computers, the synced items and app updates. */
+export interface Shared {
+  account: AccountState | null | undefined;
+  devices: DeviceSummary[];
+  sync: SyncedItems | null;
+  updates: AppUpdate[] | null;
+  agentRunning: boolean;
+  reload: () => void;
+  reloadUpdates: () => void;
+}
+
+export function canSync(account: AccountState | null | undefined): boolean {
+  return account?.status === "approved" && !!account.hasVault;
+}
+
+/** Synced item ids that apply everywhere (not this computer's own overrides or records). */
+export function syncedIds(sync: SyncedItems | null): Set<string> {
+  return new Set(
+    (sync?.items ?? [])
+      .filter(
+        (i) =>
+          !i.deleted &&
+          i.scope.layer !== "device" &&
+          i.category !== "conflict" &&
+          i.category !== "clipboard",
+      )
+      .map((i) => i.id),
+  );
+}
+
+function useShared(): Shared {
+  const [account, setAccount] = useState<AccountState | null | undefined>(undefined);
+  const [devices, setDevices] = useState<DeviceSummary[]>([]);
+  const [sync, setSync] = useState<SyncedItems | null>(null);
+  const [updates, setUpdates] = useState<AppUpdate[] | null>(null);
+  const [agentRunning, setAgentRunning] = useState(true);
+
+  const reload = useCallback(() => {
+    invoke<AccountState | null>("account").then(
+      (a) => {
+        setAccount(a);
+        setAgentRunning(true);
+        if (canSync(a)) {
+          invoke<DeviceSummary[]>("devices").then(setDevices, () => {});
+          invoke<SyncedItems>("synced_items").then(setSync, () => {});
+        }
+      },
+      () => setAgentRunning(false),
+    );
+  }, []);
+  const reloadUpdates = useCallback(() => {
+    invoke<AppUpdate[]>("app_updates").then(setUpdates, () => setUpdates([]));
   }, []);
 
-  const runScan = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await invoke<ScanReport>("scan");
-      setReport(r);
-      // Starter set: everything found is selected; people untick what they don't want.
-      setSelected(
-        new Set([
-          ...(r.steam?.games.map((g) => `steam:${g.appId}`) ?? []),
-          ...r.browsers.flatMap((p) =>
-            p.extensions.map((e) => `ext:${p.browser}:${p.dir}:${e.id}`),
-          ),
-        ]),
-      );
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
+  useEffect(() => {
+    reload();
+    reloadUpdates();
+    const id = setInterval(reload, 5000);
+    return () => clearInterval(id);
+  }, [reload, reloadUpdates]);
+
+  return { account, devices, sync, updates, agentRunning, reload, reloadUpdates };
+}
+
+export function App() {
+  const [page, setPage] = useState<Page>("Overview");
+  const shared = useShared();
+  const move = useMove();
+  const moving = move.overview?.stage === "review" || !!move.overview?.progress.running;
+  const signedIn = canSync(shared.account);
+
+  const counts: Partial<Record<Page, number>> = {
+    "My Setup": signedIn ? syncedIds(shared.sync).size : undefined,
+    Devices: signedIn ? shared.devices.length : undefined,
+    Updates: shared.updates?.length || undefined,
   };
 
-  const needsScan = page === "My Setup" || page === "Developer";
+  if (page === "Move" && move.overview) {
+    return (
+      <Move overview={move.overview} onChange={move.reload} onClose={() => setPage("Overview")} />
+    );
+  }
 
   return (
     <div className="shell">
       <nav className="sidebar" aria-label="Main">
-        <div className="brand">Slipstra</div>
-        {NAV.map((item) => (
-          <button
-            key={item}
-            type="button"
-            className={item === page ? "nav-item active" : "nav-item"}
-            onClick={() => setPage(item)}
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true" />
+          Slipstra
+        </div>
+        {NAV.filter((n) => n.page !== "Move" || moving).map((n) => (
+          <NavItem
+            key={n.page}
+            icon={n.icon}
+            active={page === n.page}
+            onClick={() => setPage(n.page)}
           >
-            {item}
-          </button>
+            {n.page}
+            {n.page === "Move" && <span className="nav-dot" title="Waiting for you" />}
+            {counts[n.page] !== undefined && <span className="nav-count">{counts[n.page]}</span>}
+          </NavItem>
         ))}
-        <div className="agent-status muted">{agent}</div>
+        <div className="nav-spacer" />
+        <NavItem icon="settings" active={page === "Settings"} onClick={() => setPage("Settings")}>
+          Settings
+        </NavItem>
+        <AccountFooter shared={shared} onClick={() => setPage("Devices")} />
       </nav>
-      <main className="content">
-        <h1>{page}</h1>
-        {page === "Home" && moving && (
-          <section className="panel note">
-            <p>Your setup from your other computers is ready to come over.</p>
-            <button type="button" className="btn-primary" onClick={() => setPage("Move")}>
-              Review and start
-            </button>
-          </section>
+      <div className="main">
+        {!shared.agentRunning && (
+          <div className="page" style={{ flex: "none", paddingBottom: 0 }}>
+            <div className="banner danger">
+              Slipstra's background service isn't running, so nothing syncs right now. Restart
+              Slipstra to start it again.
+            </div>
+          </div>
         )}
-        {page === "Move" && move.overview && (
-          <Move overview={move.overview} onChange={move.reload} />
-        )}
-        {page === "Home" && (
-          <section className="panel">
-            <p>Scan this computer to see what Slipstra can keep in sync.</p>
-            <button type="button" className="btn-primary" onClick={runScan} disabled={busy}>
-              {busy ? "Scanning…" : report ? "Scan again" : "Scan this computer"}
-            </button>
-            {error && <p className="error">{error}</p>}
-            {report && <Summary report={report} onOpen={() => setPage("My Setup")} />}
-          </section>
-        )}
-        {needsScan && !report && (
-          <section className="panel">
-            <p className="muted">Run a scan from Home first.</p>
-          </section>
-        )}
-        {page === "My Setup" && report && (
-          <MySetup report={report} selected={selected} onSelect={setSelected} />
-        )}
-        {page === "Developer" && report && <Developer report={report} />}
-        {page === "Timeline" && <Timeline />}
-        {page === "Devices" && <Devices />}
-        {page === "Clipboard" && <Clipboard />}
-        {page === "Settings" && <Settings />}
-        {!needsScan &&
-          !["Home", "Move", "Timeline", "Devices", "Clipboard", "Settings"].includes(page) && (
-            <section className="panel">
-              <p className="muted">Coming with live sync.</p>
-            </section>
-          )}
-      </main>
+        <Route page={page} go={setPage} shared={shared} moving={moving} />
+      </div>
     </div>
   );
 }
 
-function Summary({ report, onOpen }: { report: ScanReport; onOpen: () => void }) {
-  const extensions = report.browsers.reduce((n, p) => n + p.extensions.length, 0);
-  const rows: [string, number][] = [
-    ["Apps", report.apps.length],
-    ["Browser profiles", report.browsers.length],
-    ["Extensions", extensions],
-    ["Steam games", report.steam?.games.length ?? 0],
-    ["Game saves", report.saves.length],
-    ["Fonts", report.fonts.length],
-    ["Settings", report.settings.length],
-    ["Dotfiles", report.dev.dotfiles.length],
-  ];
+function Route({
+  page,
+  go,
+  shared,
+  moving,
+}: {
+  page: Page;
+  go: (p: Page) => void;
+  shared: Shared;
+  moving: boolean;
+}) {
+  const gate = (node: ReactNode, title: string) =>
+    shared.account === undefined ? null : canSync(shared.account) ? (
+      node
+    ) : (
+      <SignInFirst title={title} onSignIn={() => go("Devices")} />
+    );
+  switch (page) {
+    case "Overview":
+      return <Home go={go} shared={shared} moving={moving} />;
+    case "My Setup":
+      return gate(<MySetup shared={shared} />, "My Setup");
+    case "Devices":
+      return <Computers shared={shared} />;
+    case "Timeline":
+      return <Timeline />;
+    case "Clipboard":
+      return gate(<Clipboard />, "Clipboard");
+    case "Updates":
+      return <Updates shared={shared} />;
+    case "Discover":
+      return <Discover shared={shared} />;
+    case "Settings":
+      return <Settings shared={shared} />;
+    default:
+      return null;
+  }
+}
+
+function NavItem({
+  icon,
+  active,
+  onClick,
+  children,
+}: {
+  icon: string;
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
   return (
-    <>
-      <dl className="facts summary">
-        {rows.map(([k, v]) => (
-          <div key={k}>
-            <dt>{k}</dt>
-            <dd>{v}</dd>
-          </div>
-        ))}
-      </dl>
-      <button type="button" className="btn-secondary" onClick={onOpen}>
-        Review in My Setup
-      </button>
-    </>
+    <button
+      type="button"
+      className={active ? "nav-item active" : "nav-item"}
+      aria-current={active ? "page" : undefined}
+      onClick={onClick}
+    >
+      <Icon name={icon} />
+      {children}
+    </button>
+  );
+}
+
+function AccountFooter({ shared, onClick }: { shared: Shared; onClick: () => void }) {
+  const a = shared.account;
+  const name = a?.email ?? "Not signed in";
+  const sub = !a
+    ? "Sign in to sync"
+    : a.status === "pending"
+      ? "Waiting for approval"
+      : canSync(a)
+        ? "Personal · Free"
+        : "Finishing sign-in";
+  return (
+    <button type="button" className="account nav-item" onClick={onClick}>
+      <span className="avatar">{(a?.email[0] ?? "?").toUpperCase()}</span>
+      <span style={{ minWidth: 0 }}>
+        <div className="account-name">{name}</div>
+        <div className="account-sub">{sub}</div>
+      </span>
+    </button>
   );
 }

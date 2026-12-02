@@ -32,6 +32,31 @@ pub trait Shell: Send + Sync {
         })
     }
 
+    /// Start a program and give it `wait` to fall over. True if it's still running then, or
+    /// it exited cleanly (some apps hand over to another process and exit). It's left
+    /// running.
+    fn launch(
+        &self,
+        program: &str,
+        args: &[&str],
+        wait: std::time::Duration,
+    ) -> std::io::Result<bool> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        let deadline = std::time::Instant::now() + wait;
+        while std::time::Instant::now() < deadline {
+            if let Some(status) = child.try_wait()? {
+                return Ok(status.success());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        Ok(true)
+    }
+
     /// Run and fail with the command's own error text if it exits non-zero.
     fn run_ok(&self, program: &str, args: &[&str]) -> crate::Result<String> {
         let out = self

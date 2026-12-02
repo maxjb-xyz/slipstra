@@ -1,0 +1,6 @@
+id: uv
+name: uv
+commands: [uv]
+packages:
+  winget: astral-sh.uv
+  brew: uv

@@ -1,0 +1,7 @@
+id: fzf
+name: fzf
+commands: [fzf]
+packages:
+  winget: junegunn.fzf
+  brew: fzf
+  apt: fzf

@@ -1,13 +1,16 @@
-/** The same tokens as tokens.css, for code that needs values (charts, canvas, Tailwind preset). */
+/** The same tokens as tokens.css, for code that needs values (charts, canvas). */
 export const tokens = {
   bg: "#000000",
-  glass: "rgba(255, 255, 255, 0.04)",
-  glassStrong: "rgba(255, 255, 255, 0.08)",
-  hairline: "rgba(255, 255, 255, 0.09)",
-  text: "#f5f5f5",
-  textSecondary: "#9a9a9a",
+  sidebar: "#0a0a0a",
+  surface: "#0b0b0b",
+  raised: "#141414",
+  hairline: "rgba(255, 255, 255, 0.1)",
+  text: "#ededed",
+  textSecondary: "#8f8f8f",
   accent: "#2563eb",
-  danger: "#f87171",
-  radiusPanel: 7,
-  radiusControl: 5,
+  ok: "#22c55e",
+  warn: "#f59e0b",
+  danger: "#ef4444",
+  radiusPanel: 8,
+  radiusControl: 6,
 } as const;
