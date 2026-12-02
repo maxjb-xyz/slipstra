@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import type { ClipboardState } from "../types";
+import { Card, Empty, Toggle, TopBar, when } from "../ui";
 
 /** Clipboard history shared between the person's computers. */
 export function Clipboard() {
@@ -35,81 +36,92 @@ export function Clipboard() {
     }
   }
 
-  if (!state) {
-    return (
-      <section className="panel">
-        <p className="muted">{error ?? "Loading…"}</p>
-      </section>
-    );
-  }
-
   return (
     <>
-      <section className="panel">
-        <h2>Clipboard sync</h2>
-        <p className="muted">
-          When it's on, text you copy on one computer can be pasted on the others, and the last 100
-          copies from the past 7 days are kept here, encrypted. Copies a password manager marks as
-          private are never kept.
-        </p>
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={state.enabled}
-            onChange={(e) => run("clipboard_sync", { enabled: e.target.checked })}
-          />{" "}
-          Sync my clipboard between my computers
-        </label>
-        {!state.available && (
-          <p className="muted">This computer's clipboard isn't available to Slipstra.</p>
-        )}
-        {error && <p className="error">{error}</p>}
-      </section>
-      <section className="panel">
-        <h2>History</h2>
-        {state.entries.length === 0 && <p className="muted">Nothing copied yet.</p>}
-        <ul className="list devices">
-          {state.entries.map((e) => (
-            <li key={e.id}>
-              <div className="clip">
-                {e.value.kind === "image" ? (
-                  <Picture id={e.id} width={e.value.width} height={e.value.height} />
-                ) : (
-                  <span className="clip-text">{e.value.text}</span>
-                )}
-                <span className="muted">
-                  {e.value.fromName} · {new Date(e.value.at).toLocaleString()}
-                </span>
-              </div>
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => run("clipboard_copy", { id: e.id })}
-                >
-                  {copied === e.id ? "Copied" : "Copy"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => run("clipboard_delete", { ids: [e.id] })}
-                >
-                  Delete
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-        {state.entries.length > 0 && (
+      <TopBar title="Clipboard">
+        {state && state.entries.length > 0 && (
           <button
             type="button"
             className="btn-secondary"
             onClick={() => run("clipboard_delete", { ids: [] })}
           >
-            Clear history on all computers
+            Clear on all computers
           </button>
         )}
-      </section>
+      </TopBar>
+      <div className="page">
+        {error && <div className="banner danger">{error}</div>}
+        <Card
+          title="Clipboard sync"
+          actions={
+            state && (
+              <Toggle
+                on={state.enabled}
+                label="Sync my clipboard between my computers"
+                onChange={(on) => run("clipboard_sync", { enabled: on })}
+              />
+            )
+          }
+        >
+          <div className="card-body muted">
+            When it's on, text and pictures you copy on one computer can be pasted on the others,
+            and the last 100 copies from the past 7 days are kept here, encrypted. Copies a password
+            manager marks as private are never kept.
+            {state && !state.available && " This computer's clipboard isn't available to Slipstra."}
+          </div>
+        </Card>
+        <Card title="History" count={state?.entries.length}>
+          {!state ? (
+            <Empty>Loading…</Empty>
+          ) : state.entries.length === 0 ? (
+            <Empty>Nothing copied yet.</Empty>
+          ) : (
+            <table className="t">
+              <thead>
+                <tr>
+                  <th>Copied</th>
+                  <th>From</th>
+                  <th>When</th>
+                  <th className="right" />
+                </tr>
+              </thead>
+              <tbody>
+                {state.entries.map((e) => (
+                  <tr key={e.id}>
+                    <td style={{ maxWidth: 420 }}>
+                      {e.value.kind === "image" ? (
+                        <Picture id={e.id} width={e.value.width} height={e.value.height} />
+                      ) : (
+                        <span className="clip-text">{e.value.text}</span>
+                      )}
+                    </td>
+                    <td className="muted-cell">{e.value.fromName}</td>
+                    <td className="muted-cell">{when(e.value.at)}</td>
+                    <td className="right">
+                      <span className="row" style={{ justifyContent: "flex-end" }}>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-small"
+                          onClick={() => run("clipboard_copy", { id: e.id })}
+                        >
+                          {copied === e.id ? "Copied" : "Copy"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-small"
+                          onClick={() => run("clipboard_delete", { ids: [e.id] })}
+                        >
+                          Delete
+                        </button>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+      </div>
     </>
   );
 }

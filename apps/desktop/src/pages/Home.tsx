@@ -1,55 +1,28 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
-import { ago } from "../text";
-import type { DeviceSummary, SyncedItems, TimelineEntry } from "../types";
-import { Conflicts, canSync, useAccount } from "./Devices";
+import { canSync, type Page, type Shared, syncedIds } from "../App";
+import { sentence } from "../text";
+import type { TimelineEntry } from "../types";
+import { Card, Empty, Icon, Stat, Status, Tag, TopBar, when } from "../ui";
+import { Conflicts, DeviceTable } from "./Devices";
+import { entryTitle, SOURCE_LABEL } from "./Timeline";
 
-type Go = (page: "What to sync" | "Computers" | "Timeline" | "Discover") => void;
-
-/** Where things stand: sync, computers, the last change, and anything that needs the person. */
-export function Home({ go }: { go: Go }) {
-  const { account } = useAccount();
-  if (account === undefined) return null;
-  if (!canSync(account)) {
-    const waiting = account?.status === "pending" || account?.status === "approved";
-    return (
-      <section className="panel hero">
-        <h2>Keep your computers set up the same</h2>
-        <p className="muted">
-          Slipstra brings your apps, settings, files and game saves to every computer you use, even
-          across Windows, macOS and Linux. Everything is encrypted before it leaves this computer.
-        </p>
-        <div className="row">
-          <button type="button" className="btn-primary" onClick={() => go("Computers")}>
-            {waiting ? "Finish signing in" : "Sign in"}
-          </button>
-          <button type="button" className="btn-secondary" onClick={() => go("Discover")}>
-            Try a setup someone shared
-          </button>
-        </div>
-      </section>
-    );
-  }
-  return (
-    <>
-      <Status go={go} />
-      <Conflicts />
-    </>
-  );
-}
-
-function Status({ go }: { go: Go }) {
-  const [sync, setSync] = useState<SyncedItems | null>(null);
-  const [devices, setDevices] = useState<DeviceSummary[]>([]);
-  const [last, setLast] = useState<TimelineEntry | null>(null);
+/** Where things stand: sync, computers, recent changes, and anything that needs the person. */
+export function Home({
+  go,
+  shared,
+  moving,
+}: {
+  go: (p: Page) => void;
+  shared: Shared;
+  moving: boolean;
+}) {
+  const [entries, setEntries] = useState<TimelineEntry[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    invoke<SyncedItems>("synced_items").then(setSync, () => {});
-    invoke<DeviceSummary[]>("devices").then(setDevices, () => {});
-    invoke<TimelineEntry[]>("timeline").then(
-      (t) => setLast(t[0] ?? null),
-      () => {},
-    );
+    invoke<TimelineEntry[]>("timeline").then(setEntries, () => {});
   }, []);
   useEffect(() => {
     load();
@@ -57,54 +30,211 @@ function Status({ go }: { go: Go }) {
     return () => clearInterval(id);
   }, [load]);
 
-  const status = sync?.status;
-  const headline = !status
-    ? "Connecting…"
-    : status.lastError
-      ? "Offline. Changes wait here until you're back."
-      : status.pending > 0
-        ? `Syncing ${status.pending} change${status.pending === 1 ? "" : "s"}…`
-        : "Everything is in sync";
-  const synced = new Set(
-    (sync?.items ?? [])
-      .filter(
-        (i) =>
-          !i.deleted &&
-          i.scope.layer !== "device" &&
-          i.category !== "conflict" &&
-          i.category !== "clipboard",
-      )
-      .map((i) => i.id),
-  ).size;
-  const approved = devices.filter((d) => d.status === "approved").length;
-  const pending = devices.filter((d) => d.status === "pending").length;
-  const done = last?.steps.filter((s) => s.outcome.status === "done").length ?? 0;
+  const undoable = entries.find((e) => e.kind === "applied" && !e.undoneBy);
+  async function undo() {
+    if (!undoable) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await invoke("undo", { entryId: undoable.id });
+      load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const signedIn = canSync(shared.account);
+  const status = shared.sync?.status;
+  const approved = shared.devices.filter((d) => d.status === "approved").length;
+  const waiting = shared.devices.filter((d) => d.status === "pending").length;
+  const synced = syncedIds(shared.sync);
+  const kinds = new Set(
+    (shared.sync?.items ?? []).filter((i) => synced.has(i.id)).map((i) => i.category),
+  );
+  const latest = entries.find((e) => e.kind === "applied");
+
+  const syncValue = !signedIn
+    ? "Not signed in"
+    : !status
+      ? "Connecting"
+      : status.lastError
+        ? "Offline"
+        : status.pending
+          ? "Syncing"
+          : "Up to date";
+  const syncTone = !signedIn || status?.lastError ? "off" : status?.pending ? "warn" : "ok";
 
   return (
-    <section className="panel">
-      <h2 className={status && !status.lastError && !status.pending ? "ok" : undefined}>
-        {headline}
-      </h2>
-      <div className="tiles">
-        <button type="button" className="tile" onClick={() => go("Computers")}>
-          <span className="muted">Computers</span>
-          <strong>{approved || "…"}</strong>
-          {pending > 0 && <span className="badge">{pending} waiting for you</span>}
+    <>
+      <TopBar title="Overview">
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={!undoable || busy}
+          onClick={undo}
+          title={undoable ? entryTitle(undoable) : "Nothing to undo"}
+        >
+          <Icon name="undo" size={14} />
+          Undo last change
         </button>
-        <button type="button" className="tile" onClick={() => go("What to sync")}>
-          <span className="muted">Things synced</span>
-          <strong>{sync ? synced : "…"}</strong>
-        </button>
-        <button type="button" className="tile" onClick={() => go("Timeline")}>
-          <span className="muted">Last change here</span>
-          <strong className="small">{last ? ago(last.atMillis) : "None yet"}</strong>
-          {last && done > 0 && (
-            <span className="muted">
-              {done} step{done === 1 ? "" : "s"}, can be undone
+        {signedIn ? (
+          <button type="button" className="btn-primary" onClick={() => go("My Setup")}>
+            <Icon name="plus" size={14} />
+            Add to sync
+          </button>
+        ) : (
+          <button type="button" className="btn-primary" onClick={() => go("Devices")}>
+            Sign in
+          </button>
+        )}
+      </TopBar>
+      <div className="page">
+        {moving && (
+          <div className="banner">
+            <span>Your setup from your other computers is ready to come over to this one.</span>
+            <button type="button" className="btn-primary" onClick={() => go("Move")}>
+              Review and start
+            </button>
+          </div>
+        )}
+        {waiting > 0 && (
+          <div className="banner">
+            <span>
+              {waiting === 1 ? "A computer is" : `${waiting} computers are`} waiting for you to
+              approve {waiting === 1 ? "it" : "them"}.
             </span>
+            <button type="button" className="btn-secondary" onClick={() => go("Devices")}>
+              Review
+            </button>
+          </div>
+        )}
+        {error && <div className="banner danger">{error}</div>}
+        <div className="stats">
+          <Stat
+            label="Sync status"
+            dot={syncTone}
+            value={syncValue}
+            sub={
+              signedIn
+                ? `${approved} of ${shared.devices.length} computers`
+                : "Sign in to keep computers in sync"
+            }
+          />
+          <Stat
+            label="Last change"
+            value={latest ? when(latest.atMillis) : "None yet"}
+            sub={latest ? entryTitle(latest) : "Changes Slipstra makes show here"}
+          />
+          <Stat
+            label="Items synced"
+            value={signedIn ? synced.size : "–"}
+            sub={signedIn ? kindSummary(kinds) : "Apps, settings, extensions, look"}
+          />
+          <Stat
+            label="Updates available"
+            value={shared.updates === null ? "…" : shared.updates.length}
+            sub="Version noted before each install"
+          />
+        </div>
+        {signedIn && (
+          <Card
+            title="Devices"
+            count={shared.devices.length}
+            actions={
+              <button
+                type="button"
+                className="btn-secondary btn-small"
+                onClick={() => go("Devices")}
+              >
+                <Icon name="plus" size={13} />
+                Add device
+              </button>
+            }
+          >
+            <DeviceTable devices={shared.devices} shared={shared} />
+          </Card>
+        )}
+        {signedIn && <Conflicts />}
+        <Card
+          title="Recent activity"
+          actions={
+            <button type="button" className="btn-link" onClick={() => go("Timeline")}>
+              View timeline
+            </button>
+          }
+        >
+          {entries.length === 0 ? (
+            <Empty>
+              Nothing yet. Every change Slipstra makes here shows up, and can be undone.
+            </Empty>
+          ) : (
+            <table className="t">
+              <thead>
+                <tr>
+                  <th style={{ width: "20%" }}>Time</th>
+                  <th style={{ width: "22%" }}>Event</th>
+                  <th>Details</th>
+                  <th className="right">Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                {entries.slice(0, 7).map((e) => (
+                  <tr key={e.id}>
+                    <td className="muted-cell">{when(e.atMillis)}</td>
+                    <td className="strong">{entryTitle(e)}</td>
+                    <td>
+                      {details(e)}
+                      {e.undoneBy && (
+                        <>
+                          {" "}
+                          <Tag>Undone</Tag>
+                        </>
+                      )}
+                    </td>
+                    <td className="right">
+                      {e.kind === "rolled_back" ? (
+                        <Status tone="off">Put back</Status>
+                      ) : (
+                        sentence(SOURCE_LABEL[e.source] ?? e.source)
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
-        </button>
+        </Card>
       </div>
-    </section>
+    </>
   );
+}
+
+const KIND_NAMES: Record<string, string> = {
+  app: "apps",
+  setting: "settings",
+  extension: "extensions",
+  look: "look",
+  app_config: "app settings",
+  dev: "dev tools",
+  file: "files",
+  font: "fonts",
+  game_save: "saves",
+};
+
+function kindSummary(kinds: Set<string>): string {
+  const names = [...kinds].map((k) => KIND_NAMES[k]).filter(Boolean);
+  if (!names.length) return "Nothing yet";
+  const s = names.slice(0, 4).join(", ");
+  return `${s[0]?.toUpperCase()}${s.slice(1)}`;
+}
+
+/** The steps that did something, in a line. */
+function details(e: TimelineEntry): string {
+  const done = e.steps.filter((s) => s.outcome.status !== "skipped");
+  if (e.error) return e.error;
+  if (!done.length) return "Nothing could happen on this computer";
+  const first = sentence(done[0]?.description ?? "");
+  return done.length === 1 ? first : `${first} and ${done.length - 1} more`;
 }
