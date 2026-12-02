@@ -83,6 +83,14 @@ async fn run() -> anyhow::Result<()> {
         )
         .init();
 
+    // Find Homebrew, cargo, npm and Flatpak even though a login service starts with a
+    // bare PATH. Set before anything runs a command.
+    let path = slipstra_apply::paths::with_tool_dirs(
+        std::env::var_os("PATH").as_deref(),
+        slipstra_apply::paths::home().as_deref(),
+    );
+    std::env::set_var("PATH", path);
+
     let data_dir = slipstra_apply::paths::data_dir();
     let (engine, ctx) = slipstra_apply::open_local(&data_dir)?;
     info!(data = %data_dir.display(), device = %ctx.device_id, "engine ready");
