@@ -1,0 +1,10 @@
+id: stardew-valley
+name: Stardew Valley
+saves:
+  windows: AppData/Roaming/StardewValley/Saves
+  macos: .config/StardewValley/Saves
+  linux: .config/StardewValley/Saves
+process:
+  windows: Stardew Valley.exe
+  macos: Stardew Valley
+  linux: StardewValley

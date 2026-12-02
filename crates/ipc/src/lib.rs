@@ -99,6 +99,16 @@ pub enum Request {
     Shutdown,
     /// Changes two computers made at once, newest first.
     Conflicts,
+    /// The Move of a new computer: whether it's waiting for review, the dry run, progress.
+    Move,
+    /// Start the Move: keep `skip` item ids off this computer, and install each chosen
+    /// catalog app (`(item id, app id)`) instead of an app with no match here.
+    MoveStart {
+        #[serde(default)]
+        skip: Vec<String>,
+        #[serde(default)]
+        choose: Vec<(String, String)>,
+    },
     /// Settle a conflict on every computer: keep what won, or use the other version.
     ResolveConflict {
         id: String,
@@ -163,6 +173,10 @@ pub enum Response {
     /// item's `current` version.
     Conflicts {
         conflicts: serde_json::Value,
+    },
+    /// `{ stage, progress, steps, choices }`, see the agent's `moving` module.
+    Move {
+        overview: serde_json::Value,
     },
     /// `slipstra_scan::share::Candidate` list.
     Share {

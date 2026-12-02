@@ -28,6 +28,56 @@ impl Drop for Runtime {
     }
 }
 
+/// Edits made on this computer: move file contents out, stamp and keep them, push, and apply.
+/// `settles` says whether these settle conflicts on the same items (the person picked them).
+/// `unseen` is a version from another computer that these replace without having seen it:
+/// it's kept as a conflict.
+pub async fn edit_with(
+    state: &Arc<State>,
+    items: Vec<Item>,
+    settles: bool,
+    unseen: Option<Item>,
+) -> Result<(), String> {
+    let items = crate::files::externalize(state, items).await?;
+    let guard = state.sync.lock().await;
+    let Some(rt) = guard.as_ref() else {
+        return Err("sign in and approve this computer to sync".into());
+    };
+    let all = {
+        let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+        let refs: Vec<_> = items
+            .iter()
+            .map(|i| (i.id.clone(), i.scope.clone()))
+            .collect();
+        let stamped = r.edit(items);
+        if settles {
+            r.settle(&refs);
+        }
+        if let (Some(lost), Some(won)) = (unseen, stamped.first()) {
+            let record = conflict::record(
+                &lost,
+                &won.version,
+                &state.ctx.device_id,
+                slipstra_sync::replica::now_millis(),
+            );
+            if r.find(&record.id, &record.scope).is_none() {
+                r.edit(vec![record]);
+            }
+        }
+        r.save().map_err(|e| e.to_string())?;
+        r.items().to_vec()
+    };
+    rt.wake.notify_one();
+    drop(guard);
+    apply(state.clone(), all, "desktop").await;
+    Ok(())
+}
+
+/// Edits the person made: they settle any conflict on the same items.
+pub async fn edit(state: &Arc<State>, items: Vec<Item>) -> Result<(), String> {
+    edit_with(state, items, true, None).await
+}
+
 /// Apply the effective profile for this computer through the engine (snapshots, Timeline).
 pub async fn apply(state: Arc<State>, mut items: Vec<Item>, source: &'static str) {
     if state.draining() {
@@ -35,6 +85,9 @@ pub async fn apply(state: Arc<State>, mut items: Vec<Item>, source: &'static str
     }
     crate::clipboard::deliver(&state, &items);
     items.retain(|i| !crate::clipboard::not_for_engine(i) && !conflict::is_conflict(i));
+    if crate::moving::holds(&state, &items, source) {
+        return;
+    }
     crate::files::prefetch(&state, &items).await;
     let joined = tokio::task::spawn_blocking(move || {
         let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
@@ -54,6 +107,17 @@ pub async fn apply(state: Arc<State>, mut items: Vec<Item>, source: &'static str
 /// Keep this computer as it is for these items (pinned at what's applied here, or kept
 /// off if they aren't here), or sync them here again; then apply the result.
 pub async fn skip(state: Arc<State>, item_ids: &[String], skip: bool) -> Result<(), String> {
+    let all = overrides(&state, item_ids, skip).await?;
+    apply(state, all, "desktop").await;
+    Ok(())
+}
+
+/// The overrides behind [`skip`], recorded and pushed but not applied. Returns every item.
+pub async fn overrides(
+    state: &Arc<State>,
+    item_ids: &[String],
+    skip: bool,
+) -> Result<Vec<Item>, String> {
     let applied = {
         let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
         engine.timeline().applied().map_err(|e| e.to_string())?
@@ -84,8 +148,21 @@ pub async fn skip(state: Arc<State>, item_ids: &[String], skip: bool) -> Result<
         r.items().to_vec()
     };
     rt.wake.notify_one();
-    drop(guard);
-    apply(state, all, "desktop").await;
+    Ok(all)
+}
+
+/// Record items made on this computer and push them, without applying.
+pub async fn record(state: &Arc<State>, items: Vec<Item>) -> Result<(), String> {
+    let guard = state.sync.lock().await;
+    let rt = guard
+        .as_ref()
+        .ok_or("sign in and approve this computer to sync")?;
+    {
+        let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+        r.edit(items);
+        r.save().map_err(|e| e.to_string())?;
+    }
+    rt.wake.notify_one();
     Ok(())
 }
 

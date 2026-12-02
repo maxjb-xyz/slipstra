@@ -1,0 +1,6 @@
+id: calibre
+name: calibre
+packages:
+  winget: calibre.calibre
+  brew_cask: calibre
+  flatpak: com.calibre_ebook.calibre

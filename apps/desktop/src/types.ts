@@ -32,6 +32,8 @@ export interface ScanReport {
   steam: { root: string; games: SteamGame[] } | null;
   fonts: Font[];
   look: { darkMode: boolean | null; wallpaper: string | null };
+  settings: { id: string; on: boolean }[];
+  saves: { game: string; name: string; path: string; files: number; sizeBytes: number }[];
   dev: {
     shell: string | null;
     dotfiles: string[];
@@ -129,7 +131,17 @@ export interface SyncedItems {
 export interface ShareCandidate {
   item: SyncItem;
   label: string;
-  group: "Apps" | "Games" | "Extensions" | "Bookmarks" | "Fonts" | "Look" | "Dotfiles";
+  group:
+    | "Look"
+    | "Settings"
+    | "Apps"
+    | "App settings"
+    | "Games"
+    | "Game saves"
+    | "Extensions"
+    | "Bookmarks"
+    | "Fonts"
+    | "Dotfiles";
   detail?: string;
   synced: boolean;
 }
@@ -159,3 +171,17 @@ export type UpdateReport = { current: string } & (
   | { state: "downloading" | "ready"; version: string }
   | { state: "failed"; message: string }
 );
+
+/** The agent's Move overview (crates/agent/src/moving.rs). */
+export interface MoveOverview {
+  stage: "review" | "done" | null;
+  progress: { running: boolean; done: number; total: number; current: string; entryId?: string };
+  steps: {
+    itemId: string;
+    action: "add" | "update" | "remove";
+    description: string;
+    skip?: string;
+    canChoose: boolean;
+  }[];
+  choices: { id: string; name: string }[];
+}

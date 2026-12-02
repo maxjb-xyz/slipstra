@@ -1,0 +1,9 @@
+id: windows-terminal
+name: Windows Terminal
+packages:
+  winget: Microsoft.WindowsTerminal
+alternatives:
+  macos: iterm2
+configs:
+  - file: settings.json
+    windows: AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json

@@ -1,0 +1,7 @@
+id: intellij-idea-community
+name: IntelliJ IDEA Community Edition
+aliases: ["IntelliJ IDEA CE"]
+packages:
+  winget: JetBrains.IntelliJIDEA.Community
+  brew_cask: intellij-idea-ce
+  flatpak: com.jetbrains.IntelliJ-IDEA-Community

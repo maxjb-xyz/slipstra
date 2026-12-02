@@ -13,6 +13,7 @@ const SOURCE_LABEL: Record<string, string> = {
   cli: "from the command line",
   desktop: "from this app",
   sync: "from sync",
+  move: "moving to this computer",
   undo: "",
 };
 

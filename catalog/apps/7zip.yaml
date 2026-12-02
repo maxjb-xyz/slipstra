@@ -1,0 +1,6 @@
+id: 7zip
+name: 7-Zip
+packages:
+  winget: 7zip.7zip
+alternatives:
+  macos: keka

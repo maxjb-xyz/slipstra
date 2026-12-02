@@ -1,0 +1,7 @@
+id: pycharm-community
+name: PyCharm Community Edition
+aliases: ["PyCharm CE"]
+packages:
+  winget: JetBrains.PyCharm.Community
+  brew_cask: pycharm-ce
+  flatpak: com.jetbrains.PyCharm-Community

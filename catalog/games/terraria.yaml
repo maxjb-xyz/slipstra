@@ -1,0 +1,12 @@
+id: terraria
+name: Terraria
+saves:
+  windows:
+    - Documents/My Games/Terraria
+    - OneDrive/Documents/My Games/Terraria
+  macos: Library/Application Support/Terraria
+  linux: .local/share/Terraria
+process:
+  windows: Terraria.exe
+  macos: Terraria
+  linux: Terraria.bin.x86_64

@@ -76,7 +76,7 @@ impl Replica {
         self.stored.cursor = self.stored.cursor.max(seq);
     }
 
-    fn find(&self, id: &str, scope: &Scope) -> Option<&Item> {
+    pub fn find(&self, id: &str, scope: &Scope) -> Option<&Item> {
         self.stored
             .items
             .iter()

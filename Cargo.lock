@@ -3936,6 +3936,7 @@ dependencies = [
  "base64 0.22.1",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "slipstra-catalog",
  "slipstra-core",
  "slipstra-scan",
@@ -3950,6 +3951,7 @@ version = "0.0.1"
 dependencies = [
  "serde",
  "serde_yaml",
+ "slipstra-core",
  "thiserror 2.0.21",
 ]
 

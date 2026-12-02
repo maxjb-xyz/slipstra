@@ -1,0 +1,6 @@
+id: rustup
+name: Rust (rustup)
+aliases: ["Rustup"]
+packages:
+  winget: Rustlang.Rustup
+  brew: rustup

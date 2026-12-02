@@ -5,3 +5,4 @@ packages:
   winget: VideoLAN.VLC
   brew_cask: vlc
   flatpak: org.videolan.VLC
+  apt: vlc

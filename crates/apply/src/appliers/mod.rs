@@ -1,11 +1,14 @@
 //! The appliers that ship with the agent.
 
+pub mod app_config;
 pub mod bookmarks;
 pub mod extension;
 pub mod file;
 pub mod font;
+pub mod game_save;
 pub mod look;
 pub mod package;
+pub mod settings;
 pub mod steam;
 
 use std::collections::BTreeMap;
@@ -26,21 +29,36 @@ pub fn builtin(
 ) -> Vec<Box<dyn Applier>> {
     let files = || file::FileApplier::new(crate::paths::home()).with_chunks(chunks.clone());
     vec![
+        Box::new(app_config::AppConfigs::new(os, catalog.clone(), files())),
         Box::new(files()),
         Box::new(font::Fonts::new(os, shell.clone(), files())),
         Box::new(bookmarks::Bookmarks::new(os, shell.clone(), files())),
+        Box::new(game_save::GameSaves::new(
+            os,
+            shell.clone(),
+            slipstra_catalog::games::builtin(),
+            crate::paths::home(),
+            files(),
+        )),
         Box::new(steam::SteamGames::new(
             os,
             shell.clone(),
             slipstra_scan::steam::candidate_roots(),
         )),
         Box::new(look::DarkMode::new(os, shell.clone())),
+        Box::new(settings::Settings::new(os, shell.clone())),
         Box::new(extension::ChromeExtensions::new(
             os,
             shell.clone(),
             crate::paths::home(),
         )),
-        Box::new(package::Packages::new(os, shell, catalog)),
+        Box::new(package::Packages::new(os, shell, catalog).with_helper(
+            // The agent's own binary runs the elevated `helper` subcommand.
+            std::env::current_exe().ok().filter(|p| {
+                p.file_stem()
+                    .is_some_and(|s| s.to_string_lossy().starts_with("slipstra-agent"))
+            }),
+        )),
     ]
 }
 

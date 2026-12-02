@@ -16,14 +16,18 @@ use tracing::{info, warn};
 
 use crate::State;
 
-/// Items whose value carries a file's content: files, fonts and browser bookmarks.
+/// Items whose value carries a file's content: files, app settings files, fonts, game saves
+/// and browser bookmarks.
 fn is_file(item: &Item) -> bool {
     let placed = matches!(
         item.category,
         Category::File | Category::AppConfig | Category::Dev
     ) && item.value.get("path").is_some();
     placed
-        || item.category == Category::Font
+        || matches!(
+            item.category,
+            Category::Font | Category::AppConfig | Category::GameSave
+        )
         || item
             .id
             .starts_with(slipstra_apply::appliers::bookmarks::PREFIX)
@@ -32,6 +36,22 @@ fn is_file(item: &Item) -> bool {
 /// Turn `localPath` (a file on this computer, as Share offers it) into the file's content,
 /// so big files aren't read until someone picks them.
 fn read_local(item: &mut Item) -> Result<(), String> {
+    if let Some(dir) = item.value.remove("localDir") {
+        let dir = dir.as_str().ok_or("localDir isn't text")?.to_string();
+        let bytes = slipstra_apply::appliers::game_save::pack(std::path::Path::new(&dir))
+            .map_err(|e| format!("{dir}: {e}"))?;
+        item.value.insert(
+            "sha256".into(),
+            slipstra_apply::appliers::game_save::sha256_hex(&bytes).into(),
+        );
+        item.value.insert(
+            "contentBase64".into(),
+            base64::engine::general_purpose::STANDARD
+                .encode(bytes)
+                .into(),
+        );
+        return Ok(());
+    }
     let Some(path) = item.value.remove("localPath") else {
         return Ok(());
     };

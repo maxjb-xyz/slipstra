@@ -1,0 +1,7 @@
+id: gog-galaxy
+name: GOG GALAXY
+packages:
+  winget: GOG.Galaxy
+  brew_cask: gog-galaxy
+alternatives:
+  linux: heroic

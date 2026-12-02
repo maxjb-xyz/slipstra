@@ -5,6 +5,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+pub mod games;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Packages {
@@ -22,6 +24,59 @@ impl Packages {
     }
 }
 
+/// Per-OS values.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PerOs<T> {
+    pub windows: Option<T>,
+    pub macos: Option<T>,
+    pub linux: Option<T>,
+}
+
+impl<T> PerOs<T> {
+    pub fn get(&self, os: slipstra_core::Os) -> Option<&T> {
+        match os {
+            slipstra_core::Os::Windows => self.windows.as_ref(),
+            slipstra_core::Os::Macos => self.macos.as_ref(),
+            slipstra_core::Os::Linux => self.linux.as_ref(),
+        }
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        [&self.windows, &self.macos, &self.linux]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// One or more paths, most likely first.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum Paths {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Paths {
+    pub fn all(&self) -> Vec<&str> {
+        match self {
+            Paths::One(p) => vec![p.as_str()],
+            Paths::Many(v) => v.iter().map(String::as_str).collect(),
+        }
+    }
+}
+
+/// A settings file of the app that means the same on every OS, e.g. VS Code's
+/// `settings.json`. Paths are relative to the home folder.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigFile {
+    /// A short name for the file, unique within the app, e.g. `settings.json`.
+    pub file: String,
+    #[serde(flatten)]
+    pub paths: PerOs<Paths>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogApp {
@@ -31,6 +86,37 @@ pub struct CatalogApp {
     #[serde(default)]
     pub aliases: Vec<String>,
     pub packages: Packages,
+    /// The catalog app to install instead on an OS this one has no package for, e.g.
+    /// CotEditor on macOS for Notepad++.
+    #[serde(default)]
+    pub alternatives: PerOs<String>,
+    /// Settings files that carry across computers.
+    #[serde(default)]
+    pub configs: Vec<ConfigFile>,
+}
+
+impl CatalogApp {
+    /// Whether the app has a package Slipstra can install on `os` without admin rights.
+    pub fn installable_on(&self, os: slipstra_core::Os) -> bool {
+        let p = &self.packages;
+        match os {
+            slipstra_core::Os::Windows => p.winget.is_some(),
+            slipstra_core::Os::Macos => p.brew_cask.is_some() || p.brew.is_some(),
+            slipstra_core::Os::Linux => p.flatpak.is_some(),
+        }
+    }
+}
+
+/// A relative path inside the home folder, with no way out of it.
+pub fn plain_relative(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.starts_with('~')
+        && !path.contains('\\')
+        && !path.contains(':')
+        && path
+            .split('/')
+            .all(|c| !c.is_empty() && c != "." && c != "..")
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -150,10 +236,54 @@ pub fn parse(file: &str, text: &str) -> Result<CatalogApp, CatalogError> {
     if app.packages.is_empty() {
         return Err(invalid("needs at least one package"));
     }
+    let system = [&app.packages.apt, &app.packages.snap];
+    if !system.iter().filter_map(|p| p.as_deref()).all(|p| {
+        let mut c = p.chars();
+        c.next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && c.all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '+' | '-')
+            })
+    }) {
+        return Err(invalid("apt and snap packages must be plain package names"));
+    }
     if app.packages.brew.is_some() && app.packages.brew_cask.is_some() {
         return Err(invalid("use either brew or brew_cask, not both"));
     }
+    let mut files = std::collections::BTreeSet::new();
+    for c in &app.configs {
+        if !files.insert(c.file.as_str()) || c.file.contains('/') || c.file.is_empty() {
+            return Err(invalid("config file names must be unique plain names"));
+        }
+        let paths: Vec<&str> = c.paths.values().flat_map(Paths::all).collect();
+        if paths.is_empty() || !paths.iter().all(|p| plain_relative(p)) {
+            return Err(invalid(
+                "config paths must be relative to home, with forward slashes",
+            ));
+        }
+    }
     Ok(app)
+}
+
+/// Check that every alternative names an app in the catalog that installs on that OS.
+pub fn check_alternatives(catalog: &BTreeMap<String, CatalogApp>) -> Result<(), String> {
+    use slipstra_core::Os;
+    for app in catalog.values() {
+        for os in [Os::Windows, Os::Macos, Os::Linux] {
+            if let Some(alt) = app.alternatives.get(os) {
+                match catalog.get(alt) {
+                    Some(a) if a.installable_on(os) => {}
+                    _ => {
+                        return Err(format!(
+                            "{}: alternative {alt} doesn't install on {os:?}",
+                            app.id
+                        ))
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -165,6 +295,7 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/apps");
         let catalog = load(&dir).unwrap();
         assert!(catalog.len() >= 25);
+        check_alternatives(&catalog).unwrap();
         assert_eq!(builtin(), catalog);
         assert_eq!(
             catalog["vscode"].packages.winget.as_deref(),
@@ -204,7 +335,33 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(load(&dir), Err(CatalogError::Parse { .. })));
+        for bad in ["/etc/passwd", "../x", "C:/x", "a\\\\b", "a//b"] {
+            let text = format!(
+                "id: a\nname: A\npackages:\n  winget: X\nconfigs:\n  - file: f\n    windows: '{bad}'\n"
+            );
+            assert!(parse("a.yaml", &text).is_err(), "{bad}");
+        }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn alternatives_must_install_there() {
+        let a = parse(
+            "a.yaml",
+            "id: a\nname: A\npackages:\n  winget: X\nalternatives:\n  macos: b\n",
+        )
+        .unwrap();
+        let b_win = parse("b.yaml", "id: b\nname: B\npackages:\n  winget: Y\n").unwrap();
+        let b_mac = parse("b.yaml", "id: b\nname: B\npackages:\n  brew_cask: y\n").unwrap();
+        let mut c = BTreeMap::from([("a".to_string(), a)]);
+        assert!(check_alternatives(&c).is_err(), "b is missing");
+        c.insert("b".into(), b_win);
+        assert!(
+            check_alternatives(&c).is_err(),
+            "b doesn't install on macOS"
+        );
+        c.insert("b".into(), b_mac);
+        check_alternatives(&c).unwrap();
     }
 
     fn tempfile_dir() -> std::path::PathBuf {

@@ -11,4 +11,43 @@ packages:
   flatpak: com.visualstudio.code
 ```
 
-Supported package keys: `winget`, `brew`, `brew_cask`, `flatpak`, `apt`, `snap`. Apps with no package on an OS are offered as a manual choice during Move.
+Supported package keys: `winget`, `brew`, `brew_cask`, `flatpak`, `apt`, `snap`. On Linux, Flatpak is used first; `apt` and `snap` install through the elevated helper, which asks for the person's password. Apps with no package on an OS are offered as a manual choice during Move.
+
+Two optional keys carry an app across systems:
+
+```yaml
+id: notepad-plus-plus
+name: Notepad++
+packages:
+  winget: Notepad++.Notepad++
+alternatives: # what to install instead where the app has no package
+  macos: coteditor # another catalog id that installs on that OS
+  linux: gnome-text-editor
+```
+
+```yaml
+configs: # settings files that mean the same on every OS
+  - file: settings.json # unique within the app
+    windows: AppData/Roaming/Code/User/settings.json # relative to home, forward slashes
+    macos: Library/Application Support/Code/User/settings.json
+    linux: # several places: the first whose folder exists is used
+      - .config/Code/User/settings.json
+      - .var/app/com.visualstudio.code/config/Code/User/settings.json
+```
+
+## Game saves
+
+`games/` lists games whose saves Slipstra can carry between computers, for saves no cloud keeps:
+
+```yaml
+id: stardew-valley
+name: Stardew Valley
+saves: # the save folder on each OS, relative to home; a list tries each in turn
+  windows: AppData/Roaming/StardewValley/Saves
+  macos: .config/StardewValley/Saves
+  linux: .config/StardewValley/Saves
+process: # optional: saves aren't replaced while this is running
+  windows: Stardew Valley.exe
+  macos: Stardew Valley
+  linux: StardewValley
+```

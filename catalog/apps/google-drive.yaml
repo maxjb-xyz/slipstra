@@ -1,0 +1,5 @@
+id: google-drive
+name: Google Drive
+packages:
+  winget: Google.GoogleDrive
+  brew_cask: google-drive

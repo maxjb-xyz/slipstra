@@ -97,6 +97,11 @@ enum Command {
         #[command(subcommand)]
         action: Option<ClipAction>,
     },
+    /// Set up a new computer from your others: shows what would come over, then `start`.
+    Move {
+        #[command(subcommand)]
+        action: Option<MoveAction>,
+    },
     /// Choose what on this computer to sync. With no arguments, lists what can be synced.
     Share {
         /// Item ids or names to start syncing, e.g. `app:vscode` or "uBlock Origin".
@@ -107,6 +112,20 @@ enum Command {
         /// Stop syncing these items instead (nothing is uninstalled).
         #[arg(long)]
         stop: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum MoveAction {
+    /// Bring everything over, except what you skip.
+    Start {
+        /// Item ids to keep off this computer, e.g. `app:notepad-plus-plus`.
+        #[arg(long)]
+        skip: Vec<String>,
+        /// Install another catalog app instead of one with no match here, as
+        /// `<item id>=<app id>`, e.g. `app:paint-net=krita`.
+        #[arg(long)]
+        choose: Vec<String>,
     },
 }
 
@@ -248,8 +267,18 @@ fn describe(item: &Value) -> String {
     if let Some(dark) = v.get("dark").and_then(Value::as_bool) {
         return if dark { "dark mode" } else { "light mode" }.into();
     }
-    if let Some(on) = v.get("enabled").and_then(Value::as_bool) {
+    if let Some(on) = v
+        .get("enabled")
+        .or_else(|| v.get("on"))
+        .and_then(Value::as_bool)
+    {
         return if on { "on" } else { "off" }.into();
+    }
+    if v.get("game").is_some() {
+        return match v.get("bytes").and_then(Value::as_u64) {
+            Some(b) => format!("saves ({b} bytes)"),
+            None => "saves".into(),
+        };
     }
     if let Some(path) = v.get("path").and_then(Value::as_str) {
         if let Some(text) = v.get("content").and_then(Value::as_str) {
@@ -558,6 +587,53 @@ async fn run() -> anyhow::Result<()> {
             let n = items.len();
             agent(Request::Edit { items }).await?;
             println!("Saved {n} item(s). They're applied here and sent to your other computers.");
+        }
+        Command::Move { action: None } => {
+            let Response::Move { overview } = agent(Request::Move).await? else {
+                bail!("unexpected answer from the agent");
+            };
+            let p = &overview["progress"];
+            if p["running"] == true {
+                println!(
+                    "Moving: {} of {} done. {}",
+                    p["done"],
+                    p["total"],
+                    s(p, "current")
+                );
+                return Ok(());
+            }
+            if overview["stage"] != "review" {
+                println!("This computer isn't waiting for a Move; it syncs as usual.");
+                return Ok(());
+            }
+            let steps = overview["steps"].as_array().cloned().unwrap_or_default();
+            println!("This is what would come over from your other computers:");
+            for st in &steps {
+                match st.get("skip").and_then(Value::as_str) {
+                    Some(why) => {
+                        println!("  -  {}: {why}  {}", s(st, "description"), s(st, "itemId"))
+                    }
+                    None => println!("  +  {}  {}", s(st, "description"), s(st, "itemId")),
+                }
+            }
+            println!(
+                "\nStart with `slipstra move start`. Keep things off with `--skip <id>`, or pick an \
+                 app for one with no match here with `--choose <id>=<app>`."
+            );
+        }
+        Command::Move {
+            action: Some(MoveAction::Start { skip, choose }),
+        } => {
+            let choose = choose
+                .iter()
+                .map(|c| {
+                    c.split_once('=')
+                        .map(|(i, a)| (i.to_string(), a.to_string()))
+                        .with_context(|| format!("{c}: use <item id>=<app id>"))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            agent(Request::MoveStart { skip, choose }).await?;
+            println!("The Move has started. `slipstra move` shows how far it's got.");
         }
         Command::Conflicts { action } => {
             let Response::Conflicts { conflicts } = agent(Request::Conflicts).await? else {

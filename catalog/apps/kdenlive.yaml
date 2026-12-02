@@ -1,0 +1,6 @@
+id: kdenlive
+name: Kdenlive
+packages:
+  winget: KDE.Kdenlive
+  brew_cask: kdenlive
+  flatpak: org.kde.kdenlive

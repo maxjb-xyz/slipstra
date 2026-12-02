@@ -1,0 +1,5 @@
+id: gnome-text-editor
+name: GNOME Text Editor
+aliases: ["Text Editor"]
+packages:
+  flatpak: org.gnome.TextEditor

@@ -174,6 +174,44 @@ fn failure_rolls_back_earlier_steps() {
 }
 
 #[test]
+fn keep_going_puts_back_only_the_failed_step_and_reports_progress() {
+    let f = fixture();
+    let e = engine(&f, vec![Box::new(Failing("setting:boom"))]);
+    let desired = vec![
+        file_item("dev:bashrc", "~/.bashrc", "theirs"),
+        item("setting:boom", Category::Setting, json!({})),
+        file_item("setting:zzz", "zzz.txt", "written"),
+    ];
+    let seen = Mutex::new(Vec::new());
+    let progress = |done: usize, total: usize, _: &str| seen.lock().unwrap().push((done, total));
+    let opts = ApplyOptions {
+        keep_going: true,
+        progress: Some(&progress),
+    };
+    let entry = e.apply_with(&desired, &ctx(), "move", &opts).unwrap();
+    assert_eq!(entry.kind, EntryKind::Applied);
+    assert_eq!(entry.steps[0].outcome, Outcome::Done);
+    assert!(matches!(entry.steps[1].outcome, Outcome::Failed { .. }));
+    assert_eq!(entry.steps[2].outcome, Outcome::Done);
+    assert_eq!(
+        std::fs::read_to_string(f.home.join("zzz.txt")).unwrap(),
+        "written"
+    );
+    let applied: Vec<String> = e
+        .timeline()
+        .applied()
+        .unwrap()
+        .into_iter()
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(applied, ["dev:bashrc", "setting:zzz"]);
+    assert_eq!(*seen.lock().unwrap(), [(0, 3), (1, 3), (2, 3), (3, 3)]);
+    // Undo takes back what was done.
+    e.undo(&entry.id).unwrap();
+    assert!(!f.home.join("zzz.txt").exists());
+}
+
+#[test]
 fn removal_only_touches_what_slipstra_applied() {
     let f = fixture();
     let e = engine(&f, vec![]);
@@ -263,6 +301,11 @@ impl FakeShell {
 }
 
 impl Shell for FakeShell {
+    /// Every program is here unless it's listed in `missing`, whatever this computer has.
+    fn has(&self, program: &str) -> bool {
+        !self.missing.lock().unwrap().iter().any(|m| m == program)
+    }
+
     fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
         let cmd = format!("{program} {}", args.join(" "));
         self.calls.lock().unwrap().push(cmd.clone());
@@ -356,6 +399,27 @@ fn packages_pick_the_manager_for_each_os() {
     assert_eq!(
         p.describe(&Action::Remove, &vscode),
         "stop syncing Visual Studio Code (stays installed)"
+    );
+}
+
+#[test]
+fn packages_fall_back_to_the_alternative_on_another_os() {
+    let shell = Arc::new(FakeShell::default());
+    let npp = item("app:notepad-plus-plus", Category::App, json!({}));
+    let p = Packages::new(Os::Macos, shell.clone(), catalog());
+    assert_eq!(
+        p.describe(&Action::Add, &npp),
+        "install CotEditor instead of Notepad++, with Homebrew"
+    );
+    shell.answer("brew list --cask coteditor", false, "");
+    p.apply(&npp).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"brew install --cask coteditor".into()));
+    let p = Packages::new(Os::Windows, shell, catalog());
+    assert_eq!(
+        p.describe(&Action::Add, &npp),
+        "install Notepad++ with winget"
     );
 }
 
@@ -676,4 +740,207 @@ fn bookmarks_wait_for_the_browser_to_close_and_undo() {
         std::fs::read_to_string(profile.join("Bookmarks")).unwrap(),
         r#"{"roots":{},"version":1}"#
     );
+}
+
+#[test]
+fn app_settings_go_where_this_os_keeps_them() {
+    use crate::appliers::app_config::AppConfigs;
+    let f = fixture();
+    let configs = |os| AppConfigs::new(os, catalog(), FileApplier::new(Some(f.home.clone())));
+    let settings = item(
+        "app_config:vscode:settings.json",
+        Category::AppConfig,
+        json!({ "app": "vscode", "file": "settings.json", "content": "{\"a\":1}" }),
+    );
+    assert_eq!(
+        configs(Os::Macos).place(&settings).unwrap(),
+        "Library/Application Support/Code/User/settings.json"
+    );
+    // With neither Linux folder there, the first is used; the Flatpak's wins once it exists.
+    assert_eq!(
+        configs(Os::Linux).place(&settings).unwrap(),
+        ".config/Code/User/settings.json"
+    );
+    let flatpak = f
+        .home
+        .join(".var/app/com.visualstudio.code/config/Code/User");
+    std::fs::create_dir_all(&flatpak).unwrap();
+    let linux = configs(Os::Linux);
+    assert_eq!(
+        linux.describe(&Action::Add, &settings),
+        "set up Visual Studio Code's settings.json"
+    );
+    let before = linux.capture(&settings).unwrap();
+    linux.apply(&settings).unwrap();
+    let written = flatpak.join("settings.json");
+    assert_eq!(std::fs::read_to_string(&written).unwrap(), "{\"a\":1}");
+    linux.restore(&settings, &before).unwrap();
+    assert!(!written.exists());
+
+    let unknown = item(
+        "app_config:vscode:nope.json",
+        Category::AppConfig,
+        json!({ "app": "vscode", "file": "nope.json", "content": "" }),
+    );
+    assert!(linux.check(&Action::Add, &unknown).is_err());
+    let elsewhere = item(
+        "app_config:windows-terminal:settings.json",
+        Category::AppConfig,
+        json!({ "app": "windows-terminal", "file": "settings.json", "content": "{}" }),
+    );
+    assert!(linux.check(&Action::Add, &elsewhere).is_err());
+}
+
+#[test]
+fn settings_carry_across_oses_and_undo() {
+    use crate::appliers::settings::Settings;
+    let ext = |on: bool| {
+        item(
+            "setting:show-file-extensions",
+            Category::Setting,
+            json!({ "on": on }),
+        )
+    };
+    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        &format!("reg query {key} /v HideFileExt"),
+        true,
+        "    HideFileExt    REG_DWORD    0x1\r\n",
+    );
+    let win = Settings::new(Os::Windows, shell.clone());
+    assert_eq!(
+        win.describe(&Action::Add, &ext(true)),
+        "turn on \"Show file extensions\""
+    );
+    let before = win.capture(&ext(true)).unwrap();
+    assert_eq!(before, json!({ "values": ["1"] }));
+    win.apply(&ext(true)).unwrap();
+    win.restore(&ext(true), &before).unwrap();
+    let calls = shell.calls();
+    assert_eq!(
+        calls[1],
+        format!("reg add {key} /v HideFileExt /t REG_DWORD /d 0 /f")
+    );
+    assert_eq!(
+        calls[2],
+        format!("reg add {key} /v HideFileExt /t REG_DWORD /d 1 /f")
+    );
+
+    // Not set before on a Mac: undo clears it again.
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        "defaults read NSGlobalDomain AppleShowAllExtensions",
+        false,
+        "",
+    );
+    let mac = Settings::new(Os::Macos, shell.clone());
+    let before = mac.capture(&ext(true)).unwrap();
+    mac.apply(&ext(true)).unwrap();
+    mac.restore(&ext(true), &before).unwrap();
+    assert_eq!(
+        shell.calls()[1..],
+        [
+            "defaults write NSGlobalDomain AppleShowAllExtensions -bool true".to_string(),
+            "defaults delete NSGlobalDomain AppleShowAllExtensions".to_string(),
+        ]
+    );
+
+    // GNOME's Files has no such setting.
+    let linux = Settings::new(Os::Linux, shell);
+    assert!(linux
+        .check(&Action::Add, &ext(true))
+        .unwrap_err()
+        .contains("no match on this OS"));
+}
+
+#[test]
+fn game_saves_merge_into_the_folder_wait_for_the_game_and_undo() {
+    use crate::appliers::game_save::{pack, GameSaves};
+    let f = fixture();
+    // The save as another computer packed it.
+    let src = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(src.path().join("Farm_1")).unwrap();
+    std::fs::write(src.path().join("Farm_1/Farm_1"), b"year 3").unwrap();
+    std::fs::write(src.path().join("SaveGameInfo"), b"new").unwrap();
+    let archive = pack(src.path()).unwrap();
+    let chunks = f.data.join("chunks");
+    let id = "d".repeat(64);
+    std::fs::create_dir_all(&chunks).unwrap();
+    std::fs::write(chunks.join(&id), &archive).unwrap();
+    let save = item(
+        "game_save:stardew-valley",
+        Category::GameSave,
+        json!({ "game": "stardew-valley", "chunks": [id], "bytes": archive.len() }),
+    );
+    // Here: an older SaveGameInfo and a farm only this computer has.
+    let dir = f.home.join(".config/StardewValley/Saves");
+    std::fs::create_dir_all(dir.join("Farm_2")).unwrap();
+    std::fs::write(dir.join("SaveGameInfo"), b"old").unwrap();
+    std::fs::write(dir.join("Farm_2/Farm_2"), b"mine").unwrap();
+
+    let shell = Arc::new(FakeShell::default());
+    shell.answer("pgrep -x StardewValley", true, "123\n");
+    let saves = || {
+        GameSaves::new(
+            Os::Linux,
+            shell.clone(),
+            slipstra_catalog::games::builtin(),
+            Some(f.home.clone()),
+            FileApplier::new(Some(f.home.clone())).with_chunks(chunks.clone()),
+        )
+    };
+    assert_eq!(
+        saves().check(&Action::Add, &save),
+        Err("waiting until Stardew Valley is closed".into())
+    );
+    shell.answer("pgrep -x StardewValley", false, "");
+    let e = Engine::new(vec![Box::new(saves())], Timeline::open(&f.data).unwrap());
+    let entry = e.apply(&[save], &ctx(), "test").unwrap();
+    assert_eq!(std::fs::read(dir.join("Farm_1/Farm_1")).unwrap(), b"year 3");
+    assert_eq!(std::fs::read(dir.join("SaveGameInfo")).unwrap(), b"new");
+    assert_eq!(std::fs::read(dir.join("Farm_2/Farm_2")).unwrap(), b"mine");
+
+    e.undo(&entry.id).unwrap();
+    assert!(!dir.join("Farm_1").join("Farm_1").exists());
+    assert_eq!(std::fs::read(dir.join("SaveGameInfo")).unwrap(), b"old");
+    assert_eq!(std::fs::read(dir.join("Farm_2/Farm_2")).unwrap(), b"mine");
+}
+
+#[test]
+fn system_packages_go_through_the_elevated_helper() {
+    let shell = Arc::new(FakeShell::default());
+    shell.answer("dpkg-query -W -f=${Status} git", false, "");
+    let git = item("app:git", Category::App, json!({}));
+    let p = Packages::new(Os::Linux, shell.clone(), catalog())
+        .with_helper(Some(PathBuf::from("/opt/slipstra/slipstra-agent")));
+    assert_eq!(
+        p.describe(&Action::Add, &git),
+        "install Git with apt (asks for your password)"
+    );
+    let before = p.capture(&git).unwrap();
+    p.apply(&git).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"pkexec /opt/slipstra/slipstra-agent helper install apt git".into()));
+    shell.answer(
+        "dpkg-query -W -f=${Status} git",
+        true,
+        "install ok installed",
+    );
+    p.restore(&git, &before).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"pkexec /opt/slipstra/slipstra-agent helper remove apt git".into()));
+
+    // Flatpak needs no password, so it wins when the app has one.
+    let vscode = item("app:vscode", Category::App, json!({}));
+    assert_eq!(
+        p.describe(&Action::Add, &vscode),
+        "install Visual Studio Code with Flatpak"
+    );
+    // Without the helper (a development build), there's no way to install Git here.
+    let bare = Packages::new(Os::Linux, shell, catalog());
+    assert!(bare.check(&Action::Add, &git).is_err());
 }

@@ -5,3 +5,16 @@ packages:
   winget: Microsoft.VisualStudioCode
   brew_cask: visual-studio-code
   flatpak: com.visualstudio.code
+configs:
+  - file: settings.json
+    windows: AppData/Roaming/Code/User/settings.json
+    macos: Library/Application Support/Code/User/settings.json
+    linux:
+      - .config/Code/User/settings.json
+      - .var/app/com.visualstudio.code/config/Code/User/settings.json
+  - file: keybindings.json
+    windows: AppData/Roaming/Code/User/keybindings.json
+    macos: Library/Application Support/Code/User/keybindings.json
+    linux:
+      - .config/Code/User/keybindings.json
+      - .var/app/com.visualstudio.code/config/Code/User/keybindings.json

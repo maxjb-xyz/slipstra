@@ -1,0 +1,6 @@
+id: virtualbox
+name: VirtualBox
+aliases: ["Oracle VirtualBox", "Oracle VM VirtualBox"]
+packages:
+  winget: Oracle.VirtualBox
+  brew_cask: virtualbox

@@ -151,7 +151,19 @@ impl Engine {
     /// Apply `desired` to this computer. All-or-nothing: on the first failure every step
     /// already done is restored and the entry is saved as rolled back.
     pub fn apply(&self, desired: &[Item], ctx: &DeviceContext, source: &str) -> Result<Entry> {
+        self.apply_with(desired, ctx, source, &ApplyOptions::default())
+    }
+
+    /// Apply with options: see [`ApplyOptions`].
+    pub fn apply_with(
+        &self,
+        desired: &[Item],
+        ctx: &DeviceContext,
+        source: &str,
+        opts: &ApplyOptions,
+    ) -> Result<Entry> {
         let steps = self.steps(desired, ctx)?;
+        let total = steps.len();
         let mut applied: BTreeMap<String, Item> = self
             .timeline
             .applied()?
@@ -162,7 +174,10 @@ impl Engine {
         let mut records: Vec<StepRecord> = Vec::new();
         let mut error = None;
 
-        for (action, item) in steps {
+        for (n, (action, item)) in steps.into_iter().enumerate() {
+            if let Some(progress) = &opts.progress {
+                progress(n, total, &self.plan_step(&action, &item).description);
+            }
             if error.is_some() {
                 records.push(StepRecord {
                     description: self.plan_step(&action, &item).description,
@@ -198,8 +213,10 @@ impl Engine {
                 }
             };
             record.applier = Some(applier.name().to_string());
+            let mut captured = false;
             let result = applier.capture(&item).and_then(|before| {
                 record.before = before;
+                captured = true;
                 match action {
                     Action::Add | Action::Update => applier.apply(&item),
                     Action::Remove => applier.remove(&item),
@@ -213,6 +230,21 @@ impl Engine {
                     };
                     records.push(record);
                 }
+                Err(e) if opts.keep_going => {
+                    // Put this one step back and carry on; it stays out of the applied
+                    // state, so a later run tries it again.
+                    let mut message = e.to_string();
+                    let put_back = if captured {
+                        applier.restore(&item, &record.before)
+                    } else {
+                        Ok(())
+                    };
+                    if let Err(r) = put_back {
+                        message = format!("{message} (and putting it back failed: {r})");
+                    }
+                    record.outcome = Outcome::Failed { error: message };
+                    records.push(record);
+                }
                 Err(e) => {
                     record.outcome = Outcome::Failed {
                         error: e.to_string(),
@@ -221,6 +253,9 @@ impl Engine {
                     error = Some(e.to_string());
                 }
             }
+        }
+        if let Some(progress) = &opts.progress {
+            progress(total, total, "");
         }
 
         if records.is_empty() {
@@ -324,6 +359,18 @@ impl Engine {
             .record_undo(&entry, &target, target.applied_before.clone())?;
         Ok(entry)
     }
+}
+
+/// How [`Engine::apply_with`] runs.
+#[derive(Default)]
+pub struct ApplyOptions<'a> {
+    /// Carry on past a failed step instead of rolling everything back: the failed step is
+    /// put back on its own and recorded as failed. Used by Move, where one app that won't
+    /// install shouldn't undo the rest of the new computer's setup.
+    pub keep_going: bool,
+    /// Called before each step with (steps done, total, what's next), and once at the end.
+    #[allow(clippy::type_complexity)]
+    pub progress: Option<&'a (dyn Fn(usize, usize, &str) + Sync)>,
 }
 
 pub fn verb(action: &Action) -> &'static str {

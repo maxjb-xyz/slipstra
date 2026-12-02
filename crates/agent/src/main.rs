@@ -4,6 +4,9 @@
 mod clipboard;
 mod deploy;
 mod files;
+mod helper;
+mod moving;
+mod saves;
 mod service;
 mod sync;
 
@@ -36,6 +39,17 @@ enum Command {
     /// Make this copy the running agent: stop the running one gracefully, copy this one to
     /// the data folder and start it at login. The desktop app runs this after an update.
     Deploy,
+    /// Install or remove a catalog app's system package as root. The agent runs this
+    /// through pkexec; it isn't meant to be run by hand.
+    #[command(hide = true)]
+    Helper {
+        /// `install` or `remove`.
+        action: String,
+        /// `apt` or `snap`.
+        manager: String,
+        /// The catalog app id.
+        app: String,
+    },
 }
 
 #[tokio::main]
@@ -53,6 +67,11 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Deploy => deploy::run().await,
+        Command::Helper {
+            action,
+            manager,
+            app,
+        } => helper::run(&action, &manager, &app),
     }
 }
 
@@ -78,9 +97,11 @@ async fn run() -> anyhow::Result<()> {
         ctx,
         account,
         clip: clipboard::Handle::new(&data_dir),
+        moving: Mutex::new(moving::Progress::default()),
         draining: std::sync::atomic::AtomicBool::new(false),
     });
     clipboard::spawn(state.clone());
+    saves::spawn(state.clone());
     // Start sync when signed in, and keep checking: a computer waiting for approval picks
     // up its key and starts syncing on its own.
     tokio::spawn({
@@ -156,6 +177,8 @@ pub struct State {
     pub ctx: DeviceContext,
     pub account: Account,
     pub clip: clipboard::Handle,
+    /// How far a running Move has got.
+    pub moving: Mutex<moving::Progress>,
     /// Set when the agent is about to be stopped for an update: no more changes.
     pub draining: std::sync::atomic::AtomicBool,
 }
@@ -369,32 +392,18 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
                 i.value.clear();
                 i.children = None;
             }
-            let items = match files::externalize(&state, items).await {
-                Ok(i) => i,
-                Err(e) => return error(e),
-            };
-            let guard = state.sync.lock().await;
-            let Some(rt) = guard.as_ref() else {
-                return error("sign in and approve this computer to sync");
-            };
-            let all = {
-                let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
-                let refs: Vec<_> = items
-                    .iter()
-                    .map(|i| (i.id.clone(), i.scope.clone()))
-                    .collect();
-                r.edit(items);
-                // The person picked what these should be, so any conflict on them is settled.
-                r.settle(&refs);
-                if let Err(e) = r.save() {
-                    return error(e);
-                }
-                r.items().to_vec()
-            };
-            rt.wake.notify_one();
-            drop(guard);
-            sync::apply(state.clone(), all, "desktop").await;
-            Response::Ok
+            ok(sync::edit(&state, items).await)
+        }
+        Request::Move => match moving::overview(&state).await {
+            Ok(v) => Response::Move { overview: v },
+            Err(e) => error(e),
+        },
+        Request::MoveStart { skip, choose } => {
+            let choose = choose
+                .into_iter()
+                .map(|(item_id, app_id)| moving::Choice { item_id, app_id })
+                .collect();
+            ok(moving::start(state.clone(), skip, choose).await)
         }
         Request::Share => {
             let report = match tokio::task::spawn_blocking(slipstra_scan::scan).await {

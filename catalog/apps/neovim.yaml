@@ -1,0 +1,12 @@
+id: neovim
+name: Neovim
+packages:
+  winget: Neovim.Neovim
+  brew: neovim
+  flatpak: io.neovim.nvim
+  apt: neovim
+configs:
+  - file: init.lua
+    windows: AppData/Local/nvim/init.lua
+    macos: .config/nvim/init.lua
+    linux: .config/nvim/init.lua

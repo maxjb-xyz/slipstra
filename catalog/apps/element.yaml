@@ -1,0 +1,6 @@
+id: element
+name: Element
+packages:
+  winget: Element.Element
+  brew_cask: element
+  flatpak: im.riot.Riot

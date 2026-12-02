@@ -252,6 +252,22 @@ async fn resolve_conflict(id: String, use_other: bool) -> Result<(), String> {
         .map(drop)
 }
 
+/// The Move of a new computer: `{ stage, progress, steps, choices }`.
+#[tauri::command]
+async fn move_overview() -> Result<serde_json::Value, String> {
+    match ask(Request::Move).await? {
+        Response::Move { overview } => Ok(overview),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+/// Start the Move, keeping `skip` off this computer and installing each choice
+/// (`[item id, app id]`) instead of an app with no match here.
+#[tauri::command]
+async fn move_start(skip: Vec<String>, choose: Vec<(String, String)>) -> Result<(), String> {
+    ask(Request::MoveStart { skip, choose }).await.map(drop)
+}
+
 #[tauri::command]
 async fn agent_status() -> String {
     status_text().await
@@ -305,6 +321,8 @@ pub fn run() {
             clipboard_delete,
             conflicts,
             resolve_conflict,
+            move_overview,
+            move_start,
             update_status,
             check_for_update,
             restart_to_update
