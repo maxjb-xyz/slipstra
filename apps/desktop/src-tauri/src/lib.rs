@@ -2,6 +2,8 @@
 //! to scanning in-process when the agent isn't running yet. Closing the window keeps the app in
 //! the tray/menu bar, which shows the agent's status.
 
+mod update;
+
 use std::time::Duration;
 
 use slipstra_ipc::{Request, Response};
@@ -53,8 +55,36 @@ async fn ask(req: Request) -> Result<Response, String> {
     }
 }
 
+/// The Slipstra API: `SLIPSTRA_API_URL` when the app runs, else the one the build was made
+/// for, else a local `wrangler dev`.
 fn api_url() -> String {
-    std::env::var("SLIPSTRA_API_URL").unwrap_or_else(|_| "http://127.0.0.1:8787".into())
+    std::env::var("SLIPSTRA_API_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .or_else(|| option_env!("SLIPSTRA_API_URL").map(String::from))
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8787".into())
+}
+
+/// Slipstra's own version and whether an update is on its way.
+#[tauri::command]
+fn update_status(app: tauri::AppHandle) -> update::Report {
+    app.state::<update::Updates>()
+        .report(&app.package_info().version.to_string())
+}
+
+/// Look for an update now.
+#[tauri::command]
+async fn check_for_update(app: tauri::AppHandle) -> update::Report {
+    update::check(&app, &api_url()).await;
+    app.state::<update::Updates>()
+        .report(&app.package_info().version.to_string())
+}
+
+/// Install the downloaded update and restart into it.
+#[tauri::command]
+fn restart_to_update(app: tauri::AppHandle) -> Result<(), String> {
+    update::install_and_restart(&app)
 }
 
 #[tauri::command]
@@ -250,6 +280,7 @@ fn show_main(app: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             scan,
             agent_status,
@@ -273,18 +304,32 @@ pub fn run() {
             clipboard_image,
             clipboard_delete,
             conflicts,
-            resolve_conflict
+            resolve_conflict,
+            update_status,
+            check_for_update,
+            restart_to_update
         ])
         .setup(|app| {
+            app.manage(update::Updates::new(update::enabled(app.handle())));
             let status = MenuItem::with_id(app, "status", "Checking agent…", false, None::<&str>)?;
             let open = MenuItem::with_id(app, "open", "Open Slipstra", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&status, &open, &quit])?;
+            let restart = MenuItem::with_id(
+                app,
+                "restart-to-update",
+                "Slipstra is up to date",
+                false,
+                None::<&str>,
+            )?;
+            let menu = Menu::with_items(app, &[&status, &restart, &open, &quit])?;
             let mut tray = TrayIconBuilder::with_id("main")
                 .tooltip("Slipstra")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
+                    "restart-to-update" => {
+                        let _ = update::install_and_restart(app);
+                    }
                     "quit" => app.exit(0),
                     _ => {}
                 });
@@ -292,6 +337,37 @@ pub fn run() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+
+            // Offer the restart in the tray once an update is downloaded.
+            {
+                use tauri::Listener;
+                app.listen("update-status", move |event| {
+                    let ready = serde_json::from_str::<serde_json::Value>(event.payload())
+                        .ok()
+                        .filter(|v| v["state"] == "ready")
+                        .and_then(|v| v["version"].as_str().map(String::from));
+                    match ready {
+                        Some(v) => {
+                            let _ = restart.set_text(format!("Restart to update to {v}"));
+                            let _ = restart.set_enabled(true);
+                        }
+                        None => {
+                            let _ = restart.set_text("Slipstra is up to date");
+                            let _ = restart.set_enabled(false);
+                        }
+                    }
+                });
+            }
+
+            // Run the agent this app shipped with, then keep the app itself up to date.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let version = handle.package_info().version.to_string();
+                if let Err(e) = update::ensure_agent(&version).await {
+                    eprintln!("slipstra: couldn't start the agent: {e}");
+                }
+                update::spawn(handle, api_url());
+            });
 
             // Keep the tray's status line current.
             tauri::async_runtime::spawn(async move {

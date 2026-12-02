@@ -40,6 +40,7 @@ cargo run -p slipstra-cli -- scan        # scan this computer
 cargo run -p slipstra-agent              # run the agent; then `cargo run -p slipstra-cli -- status`
 cargo run -p slipstra-agent -- install   # start at login (launchd, systemd --user, Task Scheduler)
 cargo run -p slipstra-agent -- uninstall
+cargo run -p slipstra-agent -- deploy    # replace the running agent with this build, gracefully (what the app does after an update)
 cargo run -p slipstra-cli -- plan profile.json    # dry run (agent must be running)
 cargo run -p slipstra-cli -- apply profile.json   # apply; every change is snapshotted
 cargo run -p slipstra-cli -- timeline
@@ -62,3 +63,5 @@ cd apps/api
 pnpm exec wrangler d1 migrations apply slipstra --local
 pnpm exec wrangler dev --var DEV_LOG_EMAIL_CODES:true   # agents use SLIPSTRA_API_URL=http://127.0.0.1:8787
 ```
+
+Releases and self-updates: see [docs/releasing.md](docs/releasing.md) and ADR 0007.

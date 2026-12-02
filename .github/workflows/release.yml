@@ -1,0 +1,158 @@
+name: Release
+
+# Push a tag like v0.1.0 (matching the version in Cargo.toml and tauri.conf.json) to build
+# signed releases for every platform, publish them as a GitHub release, and put them in R2,
+# where the app's updater finds them. See docs/releasing.md.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              runner: macos-latest,
+              target: aarch64-apple-darwin,
+              os: darwin,
+              arch: aarch64,
+              bundles: "app,dmg",
+            }
+          - {
+              runner: macos-latest,
+              target: x86_64-apple-darwin,
+              os: darwin,
+              arch: x86_64,
+              bundles: "app,dmg",
+            }
+          - {
+              runner: ubuntu-22.04,
+              target: x86_64-unknown-linux-gnu,
+              os: linux,
+              arch: x86_64,
+              bundles: "appimage,deb",
+            }
+          - {
+              runner: windows-latest,
+              target: x86_64-pc-windows-msvc,
+              os: windows,
+              arch: x86_64,
+              bundles: "nsis",
+            }
+    runs-on: ${{ matrix.runner }}
+    env:
+      SLIPSTRA_API_URL: ${{ vars.SLIPSTRA_API_URL }}
+      SLIPSTRA_UPDATER_PUBKEY: ${{ vars.SLIPSTRA_UPDATER_PUBKEY }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the release settings and version
+        shell: bash
+        run: |
+          missing=""
+          [ -n "$SLIPSTRA_API_URL" ] || missing="$missing vars.SLIPSTRA_API_URL"
+          [ -n "$SLIPSTRA_UPDATER_PUBKEY" ] || missing="$missing vars.SLIPSTRA_UPDATER_PUBKEY"
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || missing="$missing secrets.TAURI_SIGNING_PRIVATE_KEY"
+          if [ -n "$missing" ]; then echo "::error::Set these first (docs/releasing.md):$missing"; exit 1; fi
+          tag="${GITHUB_REF_NAME#v}"
+          cargo_version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          app_version=$(node -p 'require("./apps/desktop/src-tauri/tauri.conf.json").version')
+          if [ "$tag" != "$cargo_version" ] || [ "$tag" != "$app_version" ]; then
+            echo "::error::Tag $tag, Cargo.toml $cargo_version and tauri.conf.json $app_version must match"; exit 1
+          fi
+          echo "VERSION=$tag" >> "$GITHUB_ENV"
+      - name: Linux system libraries for Tauri
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the agent the app ships with
+        shell: bash
+        run: |
+          cargo build --release --locked -p slipstra-agent --target ${{ matrix.target }}
+          ext=""; [ "${{ runner.os }}" = "Windows" ] && ext=".exe"
+          mkdir -p apps/desktop/src-tauri/binaries
+          cp "target/${{ matrix.target }}/release/slipstra-agent$ext" \
+            "apps/desktop/src-tauri/binaries/slipstra-agent-${{ matrix.target }}$ext"
+      - name: Build in the updater's public key
+        shell: bash
+        run: >
+          node -e 'const f="apps/desktop/src-tauri/tauri.release.conf.json", c=require("./"+f);
+          c.plugins={updater:{pubkey:process.env.SLIPSTRA_UPDATER_PUBKEY}};
+          require("fs").writeFileSync(f, JSON.stringify(c, null, 2))'
+      - name: Build and sign the app
+        working-directory: apps/desktop
+        run: >
+          pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          --config src-tauri/tauri.release.conf.json
+      - name: Collect release files
+        shell: bash
+        run: >
+          node .github/scripts/collect-release.mjs
+          "target/${{ matrix.target }}/release/bundle" "$VERSION" ${{ matrix.os }} ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: out/
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: out
+          merge-multiple: true
+      - name: Write the updater manifest
+        run: node .github/scripts/release-manifest.mjs out "${GITHUB_REF_NAME#v}" > latest.json && cat latest.json
+      - name: GitHub release
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "Slipstra ${GITHUB_REF_NAME#v}" --generate-notes \
+            $(ls out/* | grep -v '\.json$') latest.json
+      - name: Put the release where the app's updater finds it
+        working-directory: apps/api
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID aren't set, so apps won't see this release"
+            exit 0
+          fi
+          for f in $(ls ../../out/* | grep -v '\.json$'); do
+            pnpm exec wrangler r2 object put "slipstra-blobs/releases/$(basename "$f")" --file "$f" --remote
+          done
+          # Last, so the manifest never points at a file that isn't there yet.
+          pnpm exec wrangler r2 object put slipstra-blobs/releases/latest.json --file ../../latest.json \
+            --content-type application/json --remote
