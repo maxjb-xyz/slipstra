@@ -7,7 +7,13 @@
 //! - light or dark mode, everywhere (`look:dark-mode`);
 //! - Chrome extensions from the Web Store, everywhere (`extension:chrome:<id>`);
 //! - dotfiles found by the dev scan (`dev:<path>`): shell startup files per OS, the rest
-//!   everywhere. Files that usually hold secrets (`.npmrc`) and folders aren't offered.
+//!   everywhere. Files that usually hold secrets (`.npmrc`) and folders aren't offered;
+//! - Steam games, everywhere (`steam:<app id>`), installed through Steam on other computers;
+//! - bookmarks of Chrome, Edge and Brave's main profile, everywhere (`bookmarks:<browser>`);
+//! - fonts the person installed, everywhere (`font:<file>`).
+//!
+//! Bookmarks and fonts carry `localPath` instead of their content: the agent reads the file
+//! only when it's picked.
 
 use std::collections::BTreeMap;
 
@@ -140,10 +146,112 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
     }
     out.extend(apps);
     out.extend(extensions);
+    out.extend(games(report));
+    out.extend(bookmarks(report, crate::browsers::chromium_dir));
+    out.extend(fonts(report));
     if let Some(home) = home_dir() {
         out.extend(dotfiles(&home, &report.dev.dotfiles, report.os));
     }
     out
+}
+
+/// Steam games installed here.
+pub fn games(report: &ScanReport) -> Vec<Candidate> {
+    let Some(steam) = &report.steam else {
+        return vec![];
+    };
+    steam
+        .games
+        .iter()
+        .map(|g| Candidate {
+            item: item(
+                format!("steam:{}", g.app_id),
+                Category::App,
+                Scope::Everywhere,
+                json!({ "appId": g.app_id, "name": g.name }),
+            ),
+            label: g.name.clone(),
+            group: "Games".into(),
+            detail: (g.size_bytes > 0).then(|| format_size(g.size_bytes)),
+            synced: false,
+        })
+        .collect()
+}
+
+/// "12.4 GB", "800 MB".
+pub fn format_size(bytes: u64) -> String {
+    let gb = bytes as f64 / 1e9;
+    if gb >= 1.0 {
+        format!("{gb:.1} GB")
+    } else {
+        format!("{} MB", (bytes as f64 / 1e6).ceil() as u64)
+    }
+}
+
+/// Bookmarks of each Chromium browser's main profile. `dir_of` finds a browser's data folder.
+pub fn bookmarks(
+    report: &ScanReport,
+    dir_of: impl Fn(&str) -> Option<std::path::PathBuf>,
+) -> Vec<Candidate> {
+    const BROWSERS: &[(&str, &str)] = &[("Chrome", "chrome"), ("Edge", "edge"), ("Brave", "brave")];
+    let mut out = Vec::new();
+    for (name, id) in BROWSERS {
+        let Some(count) = report
+            .browsers
+            .iter()
+            .find(|p| p.browser == *name && p.dir == "Default")
+            .and_then(|p| p.bookmarks)
+            .filter(|n| *n > 0)
+        else {
+            continue;
+        };
+        let Some(path) = dir_of(name).map(|d| d.join("Default").join("Bookmarks")) else {
+            continue;
+        };
+        out.push(Candidate {
+            item: item(
+                format!("bookmarks:{id}"),
+                Category::AppConfig,
+                Scope::Everywhere,
+                json!({ "browser": id, "localPath": path.to_string_lossy() }),
+            ),
+            label: format!("{name} bookmarks"),
+            group: "Bookmarks".into(),
+            detail: Some(format!("{count} bookmarks")),
+            synced: false,
+        });
+    }
+    out
+}
+
+/// Fonts that can be installed per user elsewhere.
+pub fn fonts(report: &ScanReport) -> Vec<Candidate> {
+    const EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "otc"];
+    let mut seen = std::collections::BTreeSet::new();
+    report
+        .fonts
+        .iter()
+        .filter(|f| f.size_bytes <= 8 * 1024 * 1024 && !f.file.starts_with('.'))
+        .filter(|f| {
+            std::path::Path::new(&f.file)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        })
+        .filter(|f| seen.insert(f.file.clone()))
+        .map(|f| Candidate {
+            item: item(
+                format!("font:{}", f.file),
+                Category::Font,
+                Scope::Everywhere,
+                json!({ "file": f.file, "localPath": f.path }),
+            ),
+            label: f.file.clone(),
+            group: "Fonts".into(),
+            detail: None,
+            synced: false,
+        })
+        .collect()
 }
 
 fn home_dir() -> Option<std::path::PathBuf> {
@@ -359,5 +467,59 @@ mod tests {
         assert!(is_extension_id("cjpalhdlnbpafiamejdnhcphjbkeiagm"));
         assert!(!is_extension_id("cjpalhdlnbpafiamejdnhcphjbkeiagz"));
         assert!(!is_extension_id("short"));
+    }
+
+    #[test]
+    fn games_bookmarks_and_fonts() {
+        use crate::fonts::Font;
+        use crate::steam::{SteamGame, SteamLibrary};
+        let mut r = report(Os::Linux);
+        r.steam = Some(SteamLibrary {
+            root: "/steam".into(),
+            games: vec![SteamGame {
+                app_id: 570,
+                name: "Dota 2".into(),
+                size_bytes: 42_000_000_000,
+            }],
+        });
+        r.browsers[0].bookmarks = Some(12);
+        r.browsers[2].bookmarks = Some(0);
+        r.fonts = vec![
+            Font {
+                file: "Inter.ttf".into(),
+                path: "/home/me/.local/share/fonts/Inter.ttf".into(),
+                size_bytes: 300_000,
+            },
+            Font {
+                file: "Web.woff2".into(),
+                path: "/x/Web.woff2".into(),
+                size_bytes: 1,
+            },
+        ];
+        let g = games(&r);
+        assert_eq!(g[0].item.id, "steam:570");
+        assert_eq!(g[0].detail.as_deref(), Some("42.0 GB"));
+
+        let b = bookmarks(&r, |name| {
+            Some(std::path::PathBuf::from(format!("/data/{name}")))
+        });
+        assert_eq!(
+            b.len(),
+            1,
+            "Edge has no bookmarks and Profile 1 isn't the main one"
+        );
+        assert_eq!(b[0].item.id, "bookmarks:chrome");
+        assert_eq!(
+            b[0].item.value["localPath"],
+            std::path::Path::new("/data/Chrome/Default/Bookmarks")
+                .to_string_lossy()
+                .as_ref()
+        );
+        assert_eq!(b[0].detail.as_deref(), Some("12 bookmarks"));
+
+        let f = fonts(&r);
+        assert_eq!(f.len(), 1, "web fonts aren't installable");
+        assert_eq!(f[0].item.id, "font:Inter.ttf");
+        assert_eq!(f[0].item.category, Category::Font);
     }
 }
