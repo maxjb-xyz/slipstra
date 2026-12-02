@@ -41,6 +41,8 @@ pub enum Category {
     Wifi,
     GameSave,
     Clipboard,
+    /// Two computers changed the same item at once; see [`crate::conflict`].
+    Conflict,
 }
 
 /// Override layer. A value on a narrower layer wins on the machines it covers.
@@ -87,6 +89,9 @@ pub struct Item {
     pub category: Category,
     pub scope: Scope,
     pub version: Hlc,
+    /// The version this edit replaced, as the computer that made it knew it. Set by sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Hlc>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

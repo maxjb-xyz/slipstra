@@ -58,6 +58,7 @@ fn item(id: String, category: Category, scope: Scope, value: Value) -> Item {
             counter: 0,
             node: "local".into(),
         },
+        base: None,
         deleted: false,
         excluded_on: vec![],
         children: None,

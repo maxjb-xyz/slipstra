@@ -50,6 +50,7 @@ cargo run -p slipstra-cli -- clipboard on         # clipboard history (text and 
 cargo run -p slipstra-cli -- skip dev:note        # keep this computer as it is for an item; `resume` syncs it here again
 cargo run -p slipstra-cli -- share               # what on this computer can be synced (apps, look, extensions, dotfiles); `share --all`, `share <id>`, `share --stop <id>`
 cargo run -p slipstra-cli -- sync
+cargo run -p slipstra-cli -- conflicts           # changes two computers made at once; `conflicts keep 1` or `conflicts use 1`
 pnpm --filter @slipstra/desktop tauri dev
 pnpm --filter @slipstra/api dev          # local Worker + Durable Object
 ```

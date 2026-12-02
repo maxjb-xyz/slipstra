@@ -9,6 +9,7 @@ fn item(id: &str, scope: Scope, version: &str) -> Item {
         category: Category::Look,
         scope,
         version: version.parse().unwrap(),
+        base: None,
         deleted: false,
         excluded_on: vec![],
         children: None,

@@ -27,7 +27,8 @@
         "font",
         "wifi",
         "game_save",
-        "clipboard"
+        "clipboard",
+        "conflict"
       ]
     },
     "Scope": {
@@ -86,6 +87,10 @@
         "category": { "$ref": "#/$defs/Category" },
         "scope": { "$ref": "#/$defs/Scope" },
         "version": { "$ref": "#/$defs/Hlc" },
+        "base": {
+          "description": "The version this edit replaced, as the computer that made it knew it. An edit whose base is older than the version it replaces was made at the same time as it: a conflict.",
+          "$ref": "#/$defs/Hlc"
+        },
         "deleted": { "type": "boolean" },
         "excludedOn": {
           "description": "Device ids where this item is switched to 'Not on this computer'.",

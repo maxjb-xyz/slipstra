@@ -31,7 +31,15 @@ A per-computer override is its own device-scoped record, so edits to the shared 
 - **Sync here again**: the device-scoped record is marked deleted. A deleted record drops out before the narrowest scope is picked, so the shared value applies again.
 - **Undo**: undoing a change also keeps the items it put back, pinned at their earlier value (or kept off if the undo removed them). Without this, the next synced change would re-apply what was undone.
 
+## Conflicts
+
+The newest version of an item still wins, so every computer ends up the same without waiting for anyone. What's new is that the losing version isn't thrown away.
+
+- **Detecting**: every edit carries `base`, the version it replaced as its computer knew it. When a version arrives whose `base` is older than the version it replaces (or a version arrives that loses, and the one that beat it never saw it), the two were made without seeing each other. Both being the same (say, both turned dark mode on) isn't a conflict.
+- **Keeping the loser**: the computer that notices writes a conflict record, `conflict:<hash>`, holding the losing version in full. It's an ordinary synced item, so every computer shows it. The hub keeps only the newest op per item, so the losing version may only reach one computer; the record is how the others learn of it. The id is a hash of the item, scope and losing version, so two computers noticing the same conflict write the same record.
+- **Settling**: the person keeps the version in use, or uses the other one (a new edit on top of the current version). Either way the record is marked deleted, which settles it on every computer. Changing the item yourself from the app or CLI settles its conflicts too. Edits Slipstra makes on its own (keeping a computer as it is, undo) don't.
+- Conflict records never reach the apply engine. Clipboard entries don't conflict.
+
 ## Known gaps
 
-- Conflicting edits are resolved by last writer wins. The losing version isn't shown to the person yet.
 - Snapshots and log compaction are built on the hub but unused, as decided for v1.

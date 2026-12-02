@@ -1,6 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import type { AccountState, DeviceSummary, ShareCandidate, SyncedItems, SyncItem } from "../types";
+import type {
+  AccountState,
+  Conflict,
+  DeviceSummary,
+  ShareCandidate,
+  SyncedItems,
+  SyncItem,
+} from "../types";
 
 /** Sign in, wait for or give approval, and manage the computers on the account. */
 export function Devices() {
@@ -50,6 +57,7 @@ export function Devices() {
       {!recovery && account?.status === "approved" && (
         <DeviceList account={account} onSignedOut={load} />
       )}
+      {!recovery && account?.status === "approved" && account.hasVault && <Conflicts />}
       {!recovery && account?.status === "approved" && account.hasVault && <WhatToSync />}
       {!recovery && account?.status === "approved" && account.hasVault && <OnThisComputer />}
     </>
@@ -400,6 +408,114 @@ function itemName(item: SyncItem): string {
   return item.id.replace(/^[a-z]+:/, "");
 }
 
+/** A short, readable summary of what one version of an item holds. */
+function describe(item: SyncItem | null): string {
+  if (!item) return "Nothing";
+  if (item.deleted) return "Removed";
+  const v = item.value;
+  if (typeof v.dark === "boolean") return v.dark ? "Dark mode" : "Light mode";
+  if (typeof v.enabled === "boolean") return v.enabled ? "On" : "Off";
+  if (typeof v.path === "string") {
+    if (typeof v.content === "string") {
+      const flat = v.content.split(/\s+/).filter(Boolean).join(" ");
+      return `${v.path}: "${flat.length > 40 ? `${flat.slice(0, 40)}…` : flat}"`;
+    }
+    const bytes = typeof v.bytes === "number" ? v.bytes : null;
+    return bytes === null ? v.path : `${v.path} (${bytes.toLocaleString()} bytes)`;
+  }
+  const text = JSON.stringify(v);
+  return text.length > 60 ? `${text.slice(0, 57)}…` : text;
+}
+
+/** The computer that made a version: the node at the end of its clock stamp. */
+function madeOn(version: string | undefined, names: Map<string, string>): string {
+  const node = version?.split("-").slice(2).join("-") ?? "";
+  return names.get(node) ?? "another computer";
+}
+
+/** Changes two computers made at once. The newest is in use; the other can be picked. */
+function Conflicts() {
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [names, setNames] = useState<Map<string, string>>(new Map());
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    invoke<Conflict[]>("conflicts").then(setConflicts, (e) => setError(String(e)));
+  }, []);
+
+  useEffect(() => {
+    load();
+    invoke<DeviceSummary[]>("devices").then(
+      (d) => setNames(new Map(d.map((x) => [x.id, x.thisDevice ? "this computer" : x.name]))),
+      () => {},
+    );
+    const id = setInterval(load, 5000);
+    return () => clearInterval(id);
+  }, [load]);
+
+  async function resolve(id: string, useOther: boolean) {
+    setBusy(id);
+    setError(null);
+    try {
+      await invoke("resolve_conflict", { id, useOther });
+      load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (conflicts.length === 0 && !error) return null;
+  return (
+    <section className="panel">
+      <h2>Changed in two places at once</h2>
+      <p className="muted">
+        Two of your computers changed these at the same time. The newest change is in use
+        everywhere. Pick the other one if that's what you meant.
+      </p>
+      <ul className="list conflicts">
+        {conflicts.map((c) => {
+          const name = c.current ? itemName(c.current) : itemName(c.lost);
+          return (
+            <li key={c.id}>
+              <div>
+                <strong>{name}</strong>
+                <div className="muted">
+                  In use: {describe(c.current)} · from {madeOn(c.current?.version, names)}
+                </div>
+                <div className="muted">
+                  Other: {describe(c.lost)} · from {madeOn(c.lost.version, names)}
+                </div>
+              </div>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={busy === c.id}
+                  onClick={() => resolve(c.id, false)}
+                >
+                  Keep
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={busy === c.id}
+                  onClick={() => resolve(c.id, true)}
+                >
+                  Use the other
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
 /** Synced items, with "keep this computer as it is" for each. */
 function OnThisComputer() {
   const [data, setData] = useState<SyncedItems | null>(null);
@@ -418,7 +534,13 @@ function OnThisComputer() {
   if (!data) return null;
   const mine = (i: SyncItem) =>
     i.scope.layer === "device" && i.scope.deviceId === data.deviceId && !i.deleted;
-  const shared = data.items.filter((i) => i.scope.layer !== "device" && !i.deleted);
+  const shared = data.items.filter(
+    (i) =>
+      i.scope.layer !== "device" &&
+      !i.deleted &&
+      i.category !== "conflict" &&
+      i.category !== "clipboard",
+  );
   const ids = [...new Set(shared.map((i) => i.id))];
 
   async function setKept(id: string, skip: boolean) {
