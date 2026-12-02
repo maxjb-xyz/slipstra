@@ -315,6 +315,8 @@ struct FakeShell {
     missing: Mutex<Vec<String>>,
     /// What `launch` reports; it opens by default.
     falls_over: Mutex<bool>,
+    /// Commands starting with any of these fail.
+    failing: Mutex<Vec<String>>,
 }
 
 impl FakeShell {
@@ -330,6 +332,9 @@ impl FakeShell {
     }
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
+    }
+    fn fail_prefix(&self, prefix: &str) {
+        self.failing.lock().unwrap().push(prefix.into());
     }
 }
 
@@ -355,6 +360,19 @@ impl Shell for FakeShell {
     fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
         let cmd = format!("{program} {}", args.join(" "));
         self.calls.lock().unwrap().push(cmd.clone());
+        if self
+            .failing
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| cmd.starts_with(p.as_str()))
+        {
+            return Ok(Output {
+                success: false,
+                stdout: String::new(),
+                stderr: "failed".into(),
+            });
+        }
         Ok(self
             .answers
             .lock()
@@ -483,6 +501,36 @@ fn packages_pick_the_manager_for_each_os() {
         p.describe(&Action::Remove, &vscode),
         "stop syncing Visual Studio Code (stays installed)"
     );
+}
+
+#[test]
+fn a_mac_without_homebrew_gets_it_set_up_first() {
+    let shell = Arc::new(FakeShell::default());
+    shell.missing.lock().unwrap().push("brew".into());
+    let vscode = item("app:vscode", Category::App, json!({}));
+    let p = Packages::new(Os::Macos, shell.clone(), catalog());
+    assert_eq!(p.check(&Action::Add, &vscode), Ok(()));
+    assert_eq!(
+        p.describe(&Action::Add, &vscode),
+        "install Visual Studio Code with Homebrew (sets up Homebrew first, asks for your password once)"
+    );
+    assert_eq!(p.capture(&vscode).unwrap(), json!({ "installed": false }));
+    p.apply(&vscode).unwrap();
+    let calls = shell.calls();
+    let at = |prefix: &str| calls.iter().position(|c| c.starts_with(prefix)).unwrap();
+    assert!(calls[at("curl")].ends_with("/Homebrew.pkg"));
+    assert!(at("curl") < at("spctl --assess --type install"));
+    assert!(at("spctl") < at("osascript"));
+    assert!(calls[at("osascript")].contains("with administrator privileges"));
+    assert!(at("osascript") < at("brew install --cask visual-studio-code"));
+
+    // An installer Gatekeeper rejects is never run.
+    let shell = Arc::new(FakeShell::default());
+    shell.missing.lock().unwrap().push("brew".into());
+    let p = Packages::new(Os::Macos, shell.clone(), catalog());
+    shell.fail_prefix("spctl");
+    assert!(p.apply(&vscode).is_err());
+    assert!(!shell.calls().iter().any(|c| c.starts_with("osascript")));
 }
 
 #[test]
