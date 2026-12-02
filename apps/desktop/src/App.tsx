@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Clipboard } from "./pages/Clipboard";
 import { Developer } from "./pages/Developer";
 import { Devices } from "./pages/Devices";
+import { Move, useMove } from "./pages/Move";
 import { MySetup } from "./pages/MySetup";
 import { Settings } from "./pages/Settings";
 import { Timeline } from "./pages/Timeline";
@@ -10,6 +11,7 @@ import type { ScanReport } from "./types";
 
 const NAV = [
   "Home",
+  "Move",
   "My Setup",
   "Devices",
   "Timeline",
@@ -28,6 +30,8 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [agent, setAgent] = useState("Checking agent…");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const move = useMove();
+  const moving = move.overview?.stage === "review" || move.overview?.progress.running;
 
   useEffect(() => {
     const tick = () => invoke<string>("agent_status").then(setAgent, () => {});
@@ -78,6 +82,17 @@ export function App() {
       </nav>
       <main className="content">
         <h1>{page}</h1>
+        {page === "Home" && moving && (
+          <section className="panel note">
+            <p>Your setup from your other computers is ready to come over.</p>
+            <button type="button" className="btn-primary" onClick={() => setPage("Move")}>
+              Review and start
+            </button>
+          </section>
+        )}
+        {page === "Move" && move.overview && (
+          <Move overview={move.overview} onChange={move.reload} />
+        )}
         {page === "Home" && (
           <section className="panel">
             <p>Scan this computer to see what Slipstra can keep in sync.</p>
@@ -101,11 +116,12 @@ export function App() {
         {page === "Devices" && <Devices />}
         {page === "Clipboard" && <Clipboard />}
         {page === "Settings" && <Settings />}
-        {!needsScan && !["Home", "Timeline", "Devices", "Clipboard", "Settings"].includes(page) && (
-          <section className="panel">
-            <p className="muted">Coming with live sync.</p>
-          </section>
-        )}
+        {!needsScan &&
+          !["Home", "Move", "Timeline", "Devices", "Clipboard", "Settings"].includes(page) && (
+            <section className="panel">
+              <p className="muted">Coming with live sync.</p>
+            </section>
+          )}
       </main>
     </div>
   );

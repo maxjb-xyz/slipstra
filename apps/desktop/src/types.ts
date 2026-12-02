@@ -171,3 +171,17 @@ export type UpdateReport = { current: string } & (
   | { state: "downloading" | "ready"; version: string }
   | { state: "failed"; message: string }
 );
+
+/** The agent's Move overview (crates/agent/src/moving.rs). */
+export interface MoveOverview {
+  stage: "review" | "done" | null;
+  progress: { running: boolean; done: number; total: number; current: string; entryId?: string };
+  steps: {
+    itemId: string;
+    action: "add" | "update" | "remove";
+    description: string;
+    skip?: string;
+    canChoose: boolean;
+  }[];
+  choices: { id: string; name: string }[];
+}

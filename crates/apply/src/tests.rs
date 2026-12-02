@@ -174,6 +174,44 @@ fn failure_rolls_back_earlier_steps() {
 }
 
 #[test]
+fn keep_going_puts_back_only_the_failed_step_and_reports_progress() {
+    let f = fixture();
+    let e = engine(&f, vec![Box::new(Failing("setting:boom"))]);
+    let desired = vec![
+        file_item("dev:bashrc", "~/.bashrc", "theirs"),
+        item("setting:boom", Category::Setting, json!({})),
+        file_item("setting:zzz", "zzz.txt", "written"),
+    ];
+    let seen = Mutex::new(Vec::new());
+    let progress = |done: usize, total: usize, _: &str| seen.lock().unwrap().push((done, total));
+    let opts = ApplyOptions {
+        keep_going: true,
+        progress: Some(&progress),
+    };
+    let entry = e.apply_with(&desired, &ctx(), "move", &opts).unwrap();
+    assert_eq!(entry.kind, EntryKind::Applied);
+    assert_eq!(entry.steps[0].outcome, Outcome::Done);
+    assert!(matches!(entry.steps[1].outcome, Outcome::Failed { .. }));
+    assert_eq!(entry.steps[2].outcome, Outcome::Done);
+    assert_eq!(
+        std::fs::read_to_string(f.home.join("zzz.txt")).unwrap(),
+        "written"
+    );
+    let applied: Vec<String> = e
+        .timeline()
+        .applied()
+        .unwrap()
+        .into_iter()
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(applied, ["dev:bashrc", "setting:zzz"]);
+    assert_eq!(*seen.lock().unwrap(), [(0, 3), (1, 3), (2, 3), (3, 3)]);
+    // Undo takes back what was done.
+    e.undo(&entry.id).unwrap();
+    assert!(!f.home.join("zzz.txt").exists());
+}
+
+#[test]
 fn removal_only_touches_what_slipstra_applied() {
     let f = fixture();
     let e = engine(&f, vec![]);

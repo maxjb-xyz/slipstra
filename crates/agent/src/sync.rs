@@ -85,6 +85,9 @@ pub async fn apply(state: Arc<State>, mut items: Vec<Item>, source: &'static str
     }
     crate::clipboard::deliver(&state, &items);
     items.retain(|i| !crate::clipboard::not_for_engine(i) && !conflict::is_conflict(i));
+    if crate::moving::holds(&state, &items, source) {
+        return;
+    }
     crate::files::prefetch(&state, &items).await;
     let joined = tokio::task::spawn_blocking(move || {
         let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
@@ -104,6 +107,17 @@ pub async fn apply(state: Arc<State>, mut items: Vec<Item>, source: &'static str
 /// Keep this computer as it is for these items (pinned at what's applied here, or kept
 /// off if they aren't here), or sync them here again; then apply the result.
 pub async fn skip(state: Arc<State>, item_ids: &[String], skip: bool) -> Result<(), String> {
+    let all = overrides(&state, item_ids, skip).await?;
+    apply(state, all, "desktop").await;
+    Ok(())
+}
+
+/// The overrides behind [`skip`], recorded and pushed but not applied. Returns every item.
+pub async fn overrides(
+    state: &Arc<State>,
+    item_ids: &[String],
+    skip: bool,
+) -> Result<Vec<Item>, String> {
     let applied = {
         let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
         engine.timeline().applied().map_err(|e| e.to_string())?
@@ -134,8 +148,21 @@ pub async fn skip(state: Arc<State>, item_ids: &[String], skip: bool) -> Result<
         r.items().to_vec()
     };
     rt.wake.notify_one();
-    drop(guard);
-    apply(state, all, "desktop").await;
+    Ok(all)
+}
+
+/// Record items made on this computer and push them, without applying.
+pub async fn record(state: &Arc<State>, items: Vec<Item>) -> Result<(), String> {
+    let guard = state.sync.lock().await;
+    let rt = guard
+        .as_ref()
+        .ok_or("sign in and approve this computer to sync")?;
+    {
+        let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+        r.edit(items);
+        r.save().map_err(|e| e.to_string())?;
+    }
+    rt.wake.notify_one();
     Ok(())
 }
 

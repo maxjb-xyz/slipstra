@@ -4,6 +4,7 @@
 mod clipboard;
 mod deploy;
 mod files;
+mod moving;
 mod saves;
 mod service;
 mod sync;
@@ -79,6 +80,7 @@ async fn run() -> anyhow::Result<()> {
         ctx,
         account,
         clip: clipboard::Handle::new(&data_dir),
+        moving: Mutex::new(moving::Progress::default()),
         draining: std::sync::atomic::AtomicBool::new(false),
     });
     clipboard::spawn(state.clone());
@@ -158,6 +160,8 @@ pub struct State {
     pub ctx: DeviceContext,
     pub account: Account,
     pub clip: clipboard::Handle,
+    /// How far a running Move has got.
+    pub moving: Mutex<moving::Progress>,
     /// Set when the agent is about to be stopped for an update: no more changes.
     pub draining: std::sync::atomic::AtomicBool,
 }
@@ -372,6 +376,17 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
                 i.children = None;
             }
             ok(sync::edit(&state, items).await)
+        }
+        Request::Move => match moving::overview(&state).await {
+            Ok(v) => Response::Move { overview: v },
+            Err(e) => error(e),
+        },
+        Request::MoveStart { skip, choose } => {
+            let choose = choose
+                .into_iter()
+                .map(|(item_id, app_id)| moving::Choice { item_id, app_id })
+                .collect();
+            ok(moving::start(state.clone(), skip, choose).await)
         }
         Request::Share => {
             let report = match tokio::task::spawn_blocking(slipstra_scan::scan).await {

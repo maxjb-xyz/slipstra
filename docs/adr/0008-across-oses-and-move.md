@@ -1,4 +1,4 @@
-# ADR 0008: Apps, settings and game saves across operating systems
+# ADR 0008: Apps, settings, game saves and Move across operating systems
 
 Status: accepted, 2026-12-02.
 
@@ -19,3 +19,9 @@ Phase 3 makes a setup follow someone from Windows to a Mac or Linux. Until now a
 - Saves over 8 MiB (big Minecraft worlds) aren't offered yet.
 - Saves inside a game's install folder, and Proton prefixes on Linux, aren't covered.
 - Some settings only take effect after Finder or Explorer restarts, or after signing out.
+
+## Move
+
+- **A new computer waits for review.** When a computer with nothing applied first receives the synced profile from sync, it doesn't apply it. `move.json` in the data folder says `review`. A computer that already has things applied, or whose first change came from the person on it, is `done` and syncs as before.
+- **The review is the dry run.** The app's Move page (and `slipstra move`) lists every step with what can't happen here and why. Files download first so the list is accurate. The person unticks what they don't want here (a device-level skip, as in "not on this computer"), and can pick a catalog app for an app with no match on this system; that app is added for this computer only.
+- **Starting applies with progress and carries on past failures.** `Engine::apply_with` with `keep_going` puts back a failed step on its own and records it as failed, so one app that won't install doesn't undo the rest. Failed steps stay out of the applied state, so the next sync tries them again. The whole Move is one Timeline entry, so one undo takes it back.
