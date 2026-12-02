@@ -31,6 +31,11 @@ pub fn builtin(
     chunks: std::path::PathBuf,
 ) -> Vec<Box<dyn Applier>> {
     let files = || file::FileApplier::new(crate::paths::home()).with_chunks(chunks.clone());
+    // The agent's own binary runs the elevated `helper` subcommand.
+    let helper = std::env::current_exe().ok().filter(|p| {
+        p.file_stem()
+            .is_some_and(|s| s.to_string_lossy().starts_with("slipstra-agent"))
+    });
     vec![
         Box::new(app_config::AppConfigs::new(os, catalog.clone(), files())),
         Box::new(dev_tool::DevTools::new(os, shell.clone())),
@@ -53,18 +58,11 @@ pub fn builtin(
         Box::new(update::Updates::new(os, shell.clone(), catalog.clone())),
         Box::new(look::DarkMode::new(os, shell.clone())),
         Box::new(settings::Settings::new(os, shell.clone())),
-        Box::new(extension::ChromeExtensions::new(
-            os,
-            shell.clone(),
-            crate::paths::home(),
-        )),
-        Box::new(package::Packages::new(os, shell, catalog).with_helper(
-            // The agent's own binary runs the elevated `helper` subcommand.
-            std::env::current_exe().ok().filter(|p| {
-                p.file_stem()
-                    .is_some_and(|s| s.to_string_lossy().starts_with("slipstra-agent"))
-            }),
-        )),
+        Box::new(
+            extension::ChromeExtensions::new(os, shell.clone(), crate::paths::home())
+                .with_helper(helper.clone()),
+        ),
+        Box::new(package::Packages::new(os, shell, catalog).with_helper(helper)),
     ]
 }
 

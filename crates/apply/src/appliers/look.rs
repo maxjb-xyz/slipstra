@@ -1,5 +1,8 @@
 //! Dark mode. Item `look:dark-mode`, value `{ "dark": true }`.
 //!
+//! On Linux: KDE Plasma's color scheme (Breeze Dark or Breeze Light) where Plasma is, else
+//! GNOME's color-scheme setting, which GNOME, Cinnamon, Budgie and others read.
+//!
 //! Removing the item from a profile leaves the current look alone: it only stops syncing.
 
 use std::sync::Arc;
@@ -16,6 +19,13 @@ pub const ITEM_ID: &str = "look:dark-mode";
 const GNOME_SCHEMA: &str = "org.gnome.desktop.interface";
 const WIN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const WIN_VALUES: [&str; 2] = ["AppsUseLightTheme", "SystemUsesLightTheme"];
+
+/// Linux desktops whose light/dark setting Slipstra knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Desktop {
+    Kde,
+    Gnome,
+}
 
 pub struct DarkMode {
     os: Os,
@@ -34,8 +44,54 @@ impl DarkMode {
             .ok_or_else(|| failed("look:dark-mode needs a true/false \"dark\" value"))
     }
 
+    /// Plasma when its color scheme tool is here (checked first: Plasma also has GNOME's
+    /// setting for GTK apps, but doesn't follow it), else GNOME when its setting answers.
+    fn desktop(&self) -> Option<Desktop> {
+        if self.shell.has("plasma-apply-colorscheme") {
+            Some(Desktop::Kde)
+        } else if self
+            .shell
+            .run("gsettings", &["get", GNOME_SCHEMA, "color-scheme"])
+            .is_ok_and(|o| o.success)
+        {
+            Some(Desktop::Gnome)
+        } else {
+            None
+        }
+    }
+
+    fn kde_scheme(&self) -> Option<String> {
+        let read = ["kreadconfig6", "kreadconfig5"]
+            .into_iter()
+            .find(|p| self.shell.has(p))?;
+        let out = self
+            .shell
+            .run_ok(
+                read,
+                &[
+                    "--file",
+                    "kdeglobals",
+                    "--group",
+                    "General",
+                    "--key",
+                    "ColorScheme",
+                ],
+            )
+            .ok()?;
+        Some(out.trim().to_string()).filter(|s| !s.is_empty())
+    }
+
+    fn set_kde(&self, scheme: &str) -> Result<()> {
+        self.shell
+            .run_ok("plasma-apply-colorscheme", &[scheme])
+            .map(drop)
+    }
+
     fn set_dark(&self, dark: bool) -> Result<()> {
         match self.os {
+            Os::Linux if self.desktop() == Some(Desktop::Kde) => {
+                self.set_kde(if dark { "BreezeDark" } else { "BreezeLight" })
+            }
             Os::Linux => self.set_gnome(if dark { "prefer-dark" } else { "default" }),
             Os::Macos => self.set_mac(dark),
             Os::Windows => {
@@ -122,20 +178,20 @@ impl Applier for DarkMode {
             return Ok(());
         }
         Self::wanted(item).map_err(|e| e.to_string())?;
-        // Desktops other than GNOME (and its relatives) don't have this setting.
-        if self.os == Os::Linux
-            && !self
-                .shell
-                .run("gsettings", &["get", GNOME_SCHEMA, "color-scheme"])
-                .is_ok_and(|o| o.success)
-        {
-            return Err("this desktop doesn't use GNOME's light and dark setting".into());
+        if self.os == Os::Linux && self.desktop().is_none() {
+            return Err(
+                "Slipstra doesn't know this desktop's light and dark setting yet (it knows KDE Plasma and GNOME)"
+                    .into(),
+            );
         }
         Ok(())
     }
 
     fn capture(&self, _item: &Item) -> Result<Value> {
         Ok(match self.os {
+            Os::Linux if self.desktop() == Some(Desktop::Kde) => {
+                json!({ "kdeColorScheme": self.kde_scheme().unwrap_or_else(|| "BreezeLight".into()) })
+            }
             Os::Linux => {
                 let raw = self
                     .shell
@@ -166,10 +222,16 @@ impl Applier for DarkMode {
 
     fn restore(&self, _item: &Item, before: &Value) -> Result<()> {
         match self.os {
-            Os::Linux => match before.get("gnomeColorScheme").and_then(Value::as_str) {
-                Some(scheme) => self.set_gnome(scheme),
-                None => Ok(()),
-            },
+            Os::Linux => {
+                if let Some(scheme) = before.get("kdeColorScheme").and_then(Value::as_str) {
+                    self.set_kde(scheme)
+                } else if let Some(scheme) = before.get("gnomeColorScheme").and_then(Value::as_str)
+                {
+                    self.set_gnome(scheme)
+                } else {
+                    Ok(())
+                }
+            }
             Os::Macos => match before.get("dark").and_then(Value::as_bool) {
                 Some(dark) => self.set_mac(dark),
                 None => Ok(()),
