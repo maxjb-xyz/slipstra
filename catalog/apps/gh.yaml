@@ -5,3 +5,4 @@ packages:
   winget: GitHub.cli
   brew: gh
   apt: gh
+  pacman: github-cli

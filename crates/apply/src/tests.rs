@@ -315,6 +315,8 @@ struct FakeShell {
     missing: Mutex<Vec<String>>,
     /// What `launch` reports; it opens by default.
     falls_over: Mutex<bool>,
+    /// Commands starting with any of these fail.
+    failing: Mutex<Vec<String>>,
 }
 
 impl FakeShell {
@@ -330,6 +332,9 @@ impl FakeShell {
     }
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
+    }
+    fn fail_prefix(&self, prefix: &str) {
+        self.failing.lock().unwrap().push(prefix.into());
     }
 }
 
@@ -355,6 +360,19 @@ impl Shell for FakeShell {
     fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
         let cmd = format!("{program} {}", args.join(" "));
         self.calls.lock().unwrap().push(cmd.clone());
+        if self
+            .failing
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| cmd.starts_with(p.as_str()))
+        {
+            return Ok(Output {
+                success: false,
+                stdout: String::new(),
+                stderr: "failed".into(),
+            });
+        }
         Ok(self
             .answers
             .lock()
@@ -376,6 +394,11 @@ fn dark(on: bool) -> Item {
 #[test]
 fn dark_mode_on_linux_round_trips() {
     let shell = Arc::new(FakeShell::default());
+    shell
+        .missing
+        .lock()
+        .unwrap()
+        .push("plasma-apply-colorscheme".into());
     shell.answer(
         "gsettings get org.gnome.desktop.interface color-scheme",
         true,
@@ -385,14 +408,46 @@ fn dark_mode_on_linux_round_trips() {
     let before = a.capture(&dark(true)).unwrap();
     a.apply(&dark(true)).unwrap();
     a.restore(&dark(true), &before).unwrap();
-    let calls = shell.calls();
+    let sets: Vec<String> = shell
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("gsettings set"))
+        .collect();
     assert_eq!(
-        calls[1],
-        "gsettings set org.gnome.desktop.interface color-scheme prefer-dark"
+        sets,
+        [
+            "gsettings set org.gnome.desktop.interface color-scheme prefer-dark",
+            "gsettings set org.gnome.desktop.interface color-scheme default"
+        ]
     );
+}
+
+#[test]
+fn dark_mode_on_kde_uses_plasmas_color_scheme() {
+    let shell = Arc::new(FakeShell::default());
+    shell.missing.lock().unwrap().push("kreadconfig6".into());
+    shell.answer(
+        "kreadconfig5 --file kdeglobals --group General --key ColorScheme",
+        true,
+        "CachyOSLight\n",
+    );
+    let a = DarkMode::new(Os::Linux, shell.clone());
+    assert_eq!(a.check(&Action::Add, &dark(true)), Ok(()));
+    let before = a.capture(&dark(true)).unwrap();
+    assert_eq!(before, json!({ "kdeColorScheme": "CachyOSLight" }));
+    a.apply(&dark(true)).unwrap();
+    a.restore(&dark(true), &before).unwrap();
+    let sets: Vec<String> = shell
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("plasma-apply-colorscheme"))
+        .collect();
     assert_eq!(
-        calls[2],
-        "gsettings set org.gnome.desktop.interface color-scheme default"
+        sets,
+        [
+            "plasma-apply-colorscheme BreezeDark",
+            "plasma-apply-colorscheme CachyOSLight"
+        ]
     );
 }
 
@@ -460,6 +515,36 @@ fn windows_without_winget_registers_app_installer_first() {
     let calls = shell.calls();
     assert!(calls[0].starts_with("powershell -NoProfile -NonInteractive -Command Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe"));
     assert!(calls[1].starts_with("winget install --id Microsoft.VisualStudioCode --exact"));
+}
+
+#[test]
+fn a_mac_without_homebrew_gets_it_set_up_first() {
+    let shell = Arc::new(FakeShell::default());
+    shell.missing.lock().unwrap().push("brew".into());
+    let vscode = item("app:vscode", Category::App, json!({}));
+    let p = Packages::new(Os::Macos, shell.clone(), catalog());
+    assert_eq!(p.check(&Action::Add, &vscode), Ok(()));
+    assert_eq!(
+        p.describe(&Action::Add, &vscode),
+        "install Visual Studio Code with Homebrew (sets up Homebrew first, asks for your password once)"
+    );
+    assert_eq!(p.capture(&vscode).unwrap(), json!({ "installed": false }));
+    p.apply(&vscode).unwrap();
+    let calls = shell.calls();
+    let at = |prefix: &str| calls.iter().position(|c| c.starts_with(prefix)).unwrap();
+    assert!(calls[at("curl")].ends_with("/Homebrew.pkg"));
+    assert!(at("curl") < at("spctl --assess --type install"));
+    assert!(at("spctl") < at("osascript"));
+    assert!(calls[at("osascript")].contains("with administrator privileges"));
+    assert!(at("osascript") < at("brew install --cask visual-studio-code"));
+
+    // An installer Gatekeeper rejects is never run.
+    let shell = Arc::new(FakeShell::default());
+    shell.missing.lock().unwrap().push("brew".into());
+    let p = Packages::new(Os::Macos, shell.clone(), catalog());
+    shell.fail_prefix("spctl");
+    assert!(p.apply(&vscode).is_err());
+    assert!(!shell.calls().iter().any(|c| c.starts_with("osascript")));
 }
 
 #[test]
@@ -592,6 +677,33 @@ fn chrome_extension_on_windows_and_linux() {
         .contains("admin"));
     let bad = item("extension:chrome:nope", Category::Extension, json!({}));
     assert!(a.check(&Action::Add, &bad).is_err());
+
+    // Linux: the helper writes Chrome's system folder; undo takes the file away again.
+    let shell = Arc::new(FakeShell::default());
+    let a = ChromeExtensions::new(Os::Linux, shell.clone(), None)
+        .with_helper(Some(PathBuf::from("/opt/slipstra/slipstra-agent")));
+    assert_eq!(a.check(&Action::Add, &ublock()), Ok(()));
+    a.apply(&ublock()).unwrap();
+    a.restore(&ublock(), &json!({ "file": null })).unwrap();
+    let calls = shell.calls();
+    assert_eq!(
+        calls[calls.len() - 2..],
+        [
+            format!("pkexec /opt/slipstra/slipstra-agent helper add-extension chrome {UBLOCK}"),
+            format!("pkexec /opt/slipstra/slipstra-agent helper remove-extension chrome {UBLOCK}"),
+        ]
+    );
+
+    // Chrome from Flathub can't see that folder.
+    shell
+        .missing
+        .lock()
+        .unwrap()
+        .extend(["google-chrome-stable", "google-chrome"].map(String::from));
+    assert!(a
+        .check(&Action::Add, &ublock())
+        .unwrap_err()
+        .contains("Flathub"));
 }
 
 #[test]
@@ -1003,6 +1115,67 @@ fn system_packages_go_through_the_elevated_helper() {
     // Without the helper (a development build), there's no way to install Git here.
     let bare = Packages::new(Os::Linux, shell, catalog());
     assert!(bare.check(&Action::Add, &git).is_err());
+}
+
+#[test]
+fn arch_gets_flatpak_set_up_then_pacman_then_the_aur() {
+    let helper = Some(PathBuf::from("/opt/slipstra/slipstra-agent"));
+    let shell = Arc::new(FakeShell::default());
+    shell
+        .missing
+        .lock()
+        .unwrap()
+        .extend(["flatpak", "apt-get", "snap", "yay"].map(String::from));
+    let p = Packages::new(Os::Linux, shell.clone(), catalog()).with_helper(helper.clone());
+
+    // Flatpak first: installed once with pacman, then Flathub added for the user.
+    let vscode = item("app:vscode", Category::App, json!({}));
+    assert_eq!(p.check(&Action::Add, &vscode), Ok(()));
+    assert_eq!(
+        p.describe(&Action::Add, &vscode),
+        "install Visual Studio Code with Flatpak (sets up Flatpak first, asks for your password once)"
+    );
+    p.apply(&vscode).unwrap();
+    let calls = shell.calls();
+    let at = |c: &str| calls.iter().position(|x| x == c).unwrap();
+    let setup = at("pkexec /opt/slipstra/slipstra-agent helper setup flatpak flatpak");
+    let remote = at(
+        "flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo",
+    );
+    let install = at("flatpak install --user -y --noninteractive flathub com.visualstudio.code");
+    assert!(setup < remote && remote < install);
+
+    // No Flatpak for Git: pacman, through the helper.
+    let git = item("app:git", Category::App, json!({}));
+    assert_eq!(
+        p.describe(&Action::Add, &git),
+        "install Git with pacman (asks for your password)"
+    );
+    shell.answer("pacman -Q git", false, "");
+    p.apply(&git).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"pkexec /opt/slipstra/slipstra-agent helper install pacman git".into()));
+
+    // Only in the AUR: paru builds it.
+    let op = item("app:1password", Category::App, json!({}));
+    assert_eq!(
+        p.describe(&Action::Add, &op),
+        "install 1Password with the AUR (asks for your password)"
+    );
+    shell.answer("pacman -Q 1password", false, "");
+    p.apply(&op).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"paru -S --needed --noconfirm --skipreview --sudo pkexec 1password".into()));
+
+    // Without paru or yay, it says what's needed.
+    shell.missing.lock().unwrap().push("paru".into());
+    let p = Packages::new(Os::Linux, shell, catalog()).with_helper(helper);
+    assert_eq!(
+        p.check(&Action::Add, &op),
+        Err("1Password is in the AUR: install paru or yay to get it".into())
+    );
 }
 
 #[test]

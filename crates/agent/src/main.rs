@@ -43,11 +43,12 @@ enum Command {
     /// through pkexec; it isn't meant to be run by hand.
     #[command(hide = true)]
     Helper {
-        /// `install` or `remove`.
+        /// `install`, `remove` or `setup`, or `add-extension` / `remove-extension` for
+        /// `chrome`.
         action: String,
-        /// `apt` or `snap`.
+        /// `apt`, `pacman` or `snap`, `flatpak` for `setup`, or `chrome`.
         manager: String,
-        /// The catalog app id.
+        /// The catalog app id, or the Chrome extension id.
         app: String,
     },
 }
@@ -81,6 +82,14 @@ async fn run() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
+
+    // Find Homebrew, cargo, npm and Flatpak even though a login service starts with a
+    // bare PATH. Set before anything runs a command.
+    let path = slipstra_apply::paths::with_tool_dirs(
+        std::env::var_os("PATH").as_deref(),
+        slipstra_apply::paths::home().as_deref(),
+    );
+    std::env::set_var("PATH", path);
 
     let data_dir = slipstra_apply::paths::data_dir();
     let (engine, ctx) = slipstra_apply::open_local(&data_dir)?;

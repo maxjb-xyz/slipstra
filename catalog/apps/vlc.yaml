@@ -6,3 +6,4 @@ packages:
   brew_cask: vlc
   flatpak: org.videolan.VLC
   apt: vlc
+  pacman: vlc

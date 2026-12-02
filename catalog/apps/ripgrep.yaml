@@ -5,3 +5,4 @@ packages:
   winget: BurntSushi.ripgrep.MSVC
   brew: ripgrep
   apt: ripgrep
+  pacman: ripgrep

@@ -1,10 +1,17 @@
 //! App installs through each OS's package manager, using the catalog.
 //!
 //! Item id `app:<catalog id>`. Without admin rights the agent uses winget (Windows),
-//! Homebrew (macOS) and Flatpak per user (Linux). On Linux without Flatpak (or for an app
-//! with no Flatpak), apt and snap go through the elevated helper: `pkexec slipstra-agent
-//! helper install apt <catalog id>`, which shows the system's password prompt and only
-//! installs packages the catalog lists.
+//! Homebrew (macOS) and Flatpak per user (Linux). On Linux, Flatpak comes first because it
+//! needs no password: when it's missing, the agent installs it with the system's package
+//! manager (one password prompt) and adds Flathub for the user. Apps with no Flatpak use
+//! apt, pacman or snap through the elevated helper: `pkexec slipstra-agent helper install
+//! pacman <catalog id>`, which shows the system's password prompt and only installs packages
+//! the catalog lists. Last comes the AUR, built by paru or yay as the person, with pkexec
+//! for the final install.
+//!
+//! A Mac without Homebrew gets it set up on the first install: the agent downloads
+//! Homebrew's signed installer package, checks it with Gatekeeper, and installs it with
+//! macOS's own admin password prompt, once.
 //!
 //! On Windows, winget comes with App Installer. A new Windows account can be missing it
 //! until the Store gets round to registering it, so the agent registers it itself
@@ -34,7 +41,14 @@ pub enum Manager {
     Apt,
     /// Through the elevated helper.
     Snap,
+    /// Through the elevated helper.
+    Pacman,
+    /// Built by paru or yay as the person, which use pkexec to install.
+    Aur,
 }
+
+/// Flathub, added per user so Flatpak installs need no password.
+const FLATHUB: &str = "https://dl.flathub.org/repo/flathub.flatpakrepo";
 
 /// An apt or snap package name the helper will pass on: lowercase letters, digits and
 /// `.+-`, starting with a letter or digit.
@@ -55,6 +69,8 @@ impl Manager {
             Manager::Flatpak => "Flatpak",
             Manager::Apt => "apt",
             Manager::Snap => "snap",
+            Manager::Pacman => "pacman",
+            Manager::Aur => "the AUR",
         }
     }
 
@@ -66,6 +82,9 @@ impl Manager {
             Manager::Flatpak => "flatpak",
             Manager::Apt => "apt-get",
             Manager::Snap => "snap",
+            Manager::Pacman => "pacman",
+            // Either helper works; `aur_program` picks the one that's here.
+            Manager::Aur => "paru",
         }
     }
 
@@ -74,6 +93,7 @@ impl Manager {
         match self {
             Manager::Apt => ("dpkg-query", vec!["-W", "-f=${Status}", pkg]),
             Manager::Snap => ("snap", vec!["list", pkg]),
+            Manager::Pacman | Manager::Aur => ("pacman", vec!["-Q", pkg]),
             m => (m.program(), m.is_installed_args(pkg)),
         }
     }
@@ -84,7 +104,7 @@ impl Manager {
             Manager::BrewCask => vec!["list", "--cask", pkg],
             Manager::Brew => vec!["list", "--formula", pkg],
             Manager::Flatpak => vec!["info", pkg],
-            Manager::Apt | Manager::Snap => vec![],
+            _ => vec![],
         }
     }
 
@@ -109,7 +129,7 @@ impl Manager {
                 "flathub",
                 pkg,
             ],
-            Manager::Apt | Manager::Snap => vec![],
+            _ => vec![],
         }
     }
 
@@ -119,12 +139,12 @@ impl Manager {
             Manager::BrewCask => vec!["uninstall", "--cask", pkg],
             Manager::Brew => vec!["uninstall", "--formula", pkg],
             Manager::Flatpak => vec!["uninstall", "--user", "-y", "--noninteractive", pkg],
-            Manager::Apt | Manager::Snap => vec![],
+            _ => vec![],
         }
     }
 
     fn password_note(self) -> &'static str {
-        if self.helper_name().is_some() {
+        if self.helper_name().is_some() || self == Manager::Aur {
             " (asks for your password)"
         } else {
             ""
@@ -135,6 +155,7 @@ impl Manager {
         match self {
             Manager::Apt => Some("apt"),
             Manager::Snap => Some("snap"),
+            Manager::Pacman => Some("pacman"),
             _ => None,
         }
     }
@@ -142,6 +163,8 @@ impl Manager {
 
 /// App Installer, which brings winget.
 const APP_INSTALLER: &str = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe";
+/// Homebrew's official installer package, signed and notarized.
+const HOMEBREW_PKG: &str = "https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg";
 
 pub struct Packages {
     /// Held while a package manager is set up, so two installs don't both set it up.
@@ -151,6 +174,8 @@ pub struct Packages {
     catalog: BTreeMap<String, CatalogApp>,
     /// The agent binary, whose `helper` subcommand installs system packages as root.
     helper: Option<std::path::PathBuf>,
+    /// Whether Flatpak and the user's Flathub are ready, checked once per run.
+    flatpak_ready: std::sync::Mutex<bool>,
 }
 
 impl Packages {
@@ -161,6 +186,7 @@ impl Packages {
             shell,
             catalog,
             helper: None,
+            flatpak_ready: std::sync::Mutex::new(false),
         }
     }
 
@@ -185,22 +211,24 @@ impl Packages {
                 .or_else(|| p.brew.clone().map(|id| (Manager::Brew, id))),
             Os::Linux => {
                 let flatpak = p.flatpak.clone().map(|id| (Manager::Flatpak, id));
-                let system = || {
-                    p.apt
-                        .clone()
-                        .filter(|_| self.shell.has("apt-get"))
-                        .map(|id| (Manager::Apt, id))
-                        .or_else(|| {
-                            p.snap
-                                .clone()
-                                .filter(|_| self.shell.has("snap"))
-                                .map(|id| (Manager::Snap, id))
-                        })
-                };
-                // Flatpak needs no password, so it's first when it's here.
+                let has = |m: Manager| self.shell.has(m.program());
+                let system = [
+                    (Manager::Apt, &p.apt),
+                    (Manager::Pacman, &p.pacman),
+                    (Manager::Snap, &p.snap),
+                ]
+                .into_iter()
+                .filter(|_| self.helper.is_some())
+                .find_map(|(m, id)| id.clone().filter(|_| has(m)).map(|id| (m, id)));
+                let aur = p
+                    .aur
+                    .clone()
+                    .filter(|_| self.aur_program().is_some())
+                    .map(|id| (Manager::Aur, id));
+                // Flatpak needs no password, so it's first when it's here or can be set up.
                 match flatpak {
-                    Some(f) if self.shell.has("flatpak") => Some(f),
-                    f => system().filter(|_| self.helper.is_some()).or(f),
+                    Some(f) if has(Manager::Flatpak) || self.can_set_up_flatpak() => Some(f),
+                    f => system.or(aur).or(f),
                 }
             }
         }
@@ -224,9 +252,16 @@ impl Packages {
             return Ok(alt);
         }
         let p = &app.packages;
-        if self.os == Os::Linux && (p.apt.is_some() || p.snap.is_some()) {
+        if self.os == Os::Linux && p.aur.is_some() && p.flatpak.is_none() && p.apt.is_none() {
             Err(format!(
-                "{} needs apt or snap, which this computer doesn't have",
+                "{} is in the AUR: install paru or yay to get it",
+                app.name
+            ))
+        } else if self.os == Os::Linux
+            && (p.apt.is_some() || p.snap.is_some() || p.pacman.is_some())
+        {
+            Err(format!(
+                "{} needs apt, pacman or snap, which this computer doesn't have",
                 app.name
             ))
         } else {
@@ -245,28 +280,50 @@ impl Packages {
         self.choose(item).map_err(failed)
     }
 
-    /// Whether Slipstra will set up `m` itself before using it.
-    fn sets_up(&self, m: Manager) -> bool {
-        m == Manager::Winget && self.os == Os::Windows && !self.shell.has("winget")
+    /// paru or yay, whichever is here.
+    fn aur_program(&self) -> Option<&'static str> {
+        ["paru", "yay"].into_iter().find(|p| self.shell.has(p))
     }
 
-    /// Register App Installer, which brings winget, when it isn't registered for this
-    /// account yet.
-    fn ensure(&self, m: Manager) -> Result<()> {
-        let _one = self.setup.lock().unwrap_or_else(|e| e.into_inner());
-        if !self.sets_up(m) {
+    /// Whether Flatpak can be installed with the system's package manager through the helper.
+    fn can_set_up_flatpak(&self) -> bool {
+        self.helper.is_some()
+            && self.shell.has("pkexec")
+            && ["pacman", "apt-get", "dnf"]
+                .iter()
+                .any(|p| self.shell.has(p))
+    }
+
+    /// Before a Flatpak install: install Flatpak itself if it's missing (one password
+    /// prompt), and add Flathub for this user, which Flatpak's `--user` installs need even
+    /// where the system has Flathub. Done once per run.
+    fn ensure_flatpak(&self) -> Result<()> {
+        let mut done = self.flatpak_ready.lock().unwrap_or_else(|e| e.into_inner());
+        if *done {
             return Ok(());
         }
-        let script = format!(
-            "Add-AppxPackage -RegisterByFamilyName -MainPackage {APP_INSTALLER} -ErrorAction Stop"
-        );
-        self.shell
-            .run_ok(
-                "powershell",
-                &["-NoProfile", "-NonInteractive", "-Command", &script],
-            )
-            .map_err(|e| failed(format!("couldn't set up winget: {e}")))
-            .map(drop)
+        if !self.shell.has("flatpak") {
+            let helper = self
+                .helper
+                .as_ref()
+                .ok_or_else(|| failed("Flatpak isn't installed and the admin helper isn't here"))?;
+            let exe = helper.display().to_string();
+            self.shell
+                .run_ok("pkexec", &[&exe, "helper", "setup", "flatpak", "flatpak"])
+                .map_err(|e| failed(format!("couldn't install Flatpak: {e}")))?;
+        }
+        self.shell.run_ok(
+            "flatpak",
+            &[
+                "remote-add",
+                "--user",
+                "--if-not-exists",
+                "flathub",
+                FLATHUB,
+            ],
+        )?;
+        *done = true;
+        Ok(())
     }
 
     fn installed(&self, m: Manager, pkg: &str) -> Result<bool> {
@@ -288,10 +345,113 @@ impl Packages {
             })
     }
 
+    /// Whether Slipstra will set up `m` itself before using it.
+    fn sets_up(&self, m: Manager) -> bool {
+        let os = match m {
+            Manager::Brew | Manager::BrewCask => Os::Macos,
+            Manager::Winget => Os::Windows,
+            _ => return false,
+        };
+        self.os == os && !self.shell.has(m.program())
+    }
+
+    /// Set up the package manager when it's missing and Slipstra knows how.
+    fn ensure(&self, m: Manager) -> Result<()> {
+        let _one = self.setup.lock().unwrap_or_else(|e| e.into_inner());
+        match m {
+            _ if !self.sets_up(m) => Ok(()),
+            Manager::Winget => self.register_app_installer(),
+            _ => self.setup_homebrew(),
+        }
+    }
+
+    /// Register App Installer, which brings winget, when it isn't registered for this
+    /// account yet. Needs no admin rights.
+    fn register_app_installer(&self) -> Result<()> {
+        let script = format!(
+            "Add-AppxPackage -RegisterByFamilyName -MainPackage {APP_INSTALLER} -ErrorAction Stop"
+        );
+        self.shell
+            .run_ok(
+                "powershell",
+                &["-NoProfile", "-NonInteractive", "-Command", &script],
+            )
+            .map_err(|e| failed(format!("couldn't set up winget: {e}")))
+            .map(drop)
+    }
+
+    /// Download Homebrew's installer package, check that Gatekeeper accepts it (signed and
+    /// notarized), and install it with macOS's admin password prompt.
+    fn setup_homebrew(&self) -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("slipstra-homebrew-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let pkg = dir.join("Homebrew.pkg");
+        let path = pkg.display().to_string();
+        if path.contains('"') {
+            return Err(failed("the temporary folder's path can't be used"));
+        }
+        // As an AppleScript string: backslashes escaped.
+        let script_path = path.replace('\\', "\\\\");
+        let result = (|| {
+            self.shell.run_ok(
+                "curl",
+                &["-fsSL", "--retry", "2", "-o", &path, HOMEBREW_PKG],
+            )?;
+            self.shell
+                .run_ok("spctl", &["--assess", "--type", "install", &path])
+                .map_err(|_| failed("the Homebrew installer didn't pass Gatekeeper's check"))?;
+            let script = format!(
+                "do shell script \"/usr/sbin/installer -pkg \" & quoted form of \"{script_path}\" & \" -target /\" with administrator privileges with prompt \"Slipstra is setting up Homebrew to install your apps.\""
+            );
+            self.shell
+                .run_ok("osascript", &["-e", &script])
+                .map_err(|e| failed(format!("Homebrew wasn't set up: {e}")))
+                .map(drop)
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
     /// Run `install` or `remove` for the item's app: directly, or through the helper.
     fn change(&self, item: &Item, m: Manager, pkg: &str, install: bool) -> Result<()> {
         if install {
             self.ensure(m)?;
+        }
+        if m == Manager::Flatpak && install {
+            self.ensure_flatpak()?;
+        }
+        if m == Manager::Aur {
+            let program = self
+                .aur_program()
+                .ok_or_else(|| failed("paru or yay isn't installed"))?;
+            if !valid_system_package(pkg) {
+                return Err(failed(format!("{pkg} isn't a package name")));
+            }
+            let args: Vec<&str> = match (program, install) {
+                ("paru", true) => vec![
+                    "-S",
+                    "--needed",
+                    "--noconfirm",
+                    "--skipreview",
+                    "--sudo",
+                    "pkexec",
+                    pkg,
+                ],
+                (_, true) => vec![
+                    "-S",
+                    "--needed",
+                    "--noconfirm",
+                    "--answerdiff",
+                    "None",
+                    "--answerclean",
+                    "None",
+                    "--sudo",
+                    "pkexec",
+                    pkg,
+                ],
+                (_, false) => vec!["-R", "--noconfirm", "--sudo", "pkexec", pkg],
+            };
+            return self.shell.run_ok(program, &args).map(drop);
         }
         let Some(manager) = m.helper_name() else {
             let args = if install {
@@ -337,6 +497,12 @@ impl Applier for Packages {
                 m.label(),
                 m.password_note()
             ),
+            (_, Ok((Manager::Flatpak, _))) if !self.shell.has("flatpak") => format!(
+                "install {name} with Flatpak (sets up Flatpak first, asks for your password once)"
+            ),
+            (_, Ok((m @ (Manager::Brew | Manager::BrewCask), _))) if self.sets_up(m) => {
+                format!("install {name} with Homebrew (sets up Homebrew first, asks for your password once)")
+            }
             (_, Ok((m, _))) => format!("install {name} with {}{}", m.label(), m.password_note()),
             _ => format!("install {name}"),
         }
@@ -347,10 +513,15 @@ impl Applier for Packages {
             return Ok(());
         }
         let (m, _) = self.choose(item)?;
-        if !self.shell.has(m.program()) && !self.sets_up(m) {
+        let here = match m {
+            Manager::Aur => self.aur_program().is_some(),
+            Manager::Flatpak => self.shell.has("flatpak") || self.can_set_up_flatpak(),
+            m => self.shell.has(m.program()) || self.sets_up(m),
+        };
+        if !here {
             return Err(format!("{} isn't installed on this computer", m.label()));
         }
-        if m.helper_name().is_some() && !self.shell.has("pkexec") {
+        if (m.helper_name().is_some() || m == Manager::Aur) && !self.shell.has("pkexec") {
             return Err("installing this needs admin rights, and pkexec isn't here".into());
         }
         Ok(())

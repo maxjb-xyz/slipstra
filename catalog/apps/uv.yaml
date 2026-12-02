@@ -4,3 +4,4 @@ commands: [uv]
 packages:
   winget: astral-sh.uv
   brew: uv
+  pacman: uv
