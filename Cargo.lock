@@ -3938,6 +3938,7 @@ dependencies = [
  "serde_json",
  "slipstra-catalog",
  "slipstra-core",
+ "slipstra-scan",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",

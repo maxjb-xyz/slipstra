@@ -20,10 +20,14 @@ The Timeline is plain JSON in the agent's data folder (`%LOCALAPPDATA%\Slipstra`
 
 ## Appliers in this release
 
-| Applier | Items                                                                                 | How                                                                                |
-| ------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| file    | `file:`, `app_config:`, `dev:` items with `path` and `content` or `chunks` (ADR 0006) | Atomic write in the home folder                                                    |
-| look    | `look:dark-mode`                                                                      | gsettings (GNOME), System Events (macOS, asks permission once), registry (Windows) |
-| package | `app:<catalog id>`                                                                    | winget, Homebrew, Flatpak per user. apt and snap wait for the elevated helper.     |
+| Applier   | Items                                                                                 | How                                                                                                             |
+| --------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| file      | `file:`, `app_config:`, `dev:` items with `path` and `content` or `chunks` (ADR 0006) | Atomic write in the home folder                                                                                 |
+| look      | `look:dark-mode`                                                                      | gsettings (GNOME), System Events (macOS, asks permission once), registry (Windows)                              |
+| package   | `app:<catalog id>`                                                                    | winget, Homebrew, Flatpak per user. apt and snap wait for the elevated helper.                                  |
+| extension | `extension:chrome:<id>`                                                               | Chrome's external extensions (JSON file on macOS, `HKCU` key on Windows)                                        |
+| steam     | `steam:<app id>`                                                                      | Opens Steam's `steam://install/<id>` dialog; installed games are left alone; never uninstalls                   |
+| bookmarks | `bookmarks:chrome`, `edge`, `brave`                                                   | Replaces the main profile's `Bookmarks` file without sync metadata or checksum; waits while the browser is open |
+| font      | `font:<file>`                                                                         | Per-user font folder; registered under `HKCU` on Windows, `fc-cache` on Linux                                   |
 
-More appliers (settings, shortcuts, extensions, Steam, fonts) plug into the same trait in later phases.
+More appliers (settings, shortcuts, game saves) plug into the same trait in later phases.

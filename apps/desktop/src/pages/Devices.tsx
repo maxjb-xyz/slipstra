@@ -341,14 +341,14 @@ function WhatToSync() {
     }
   }
 
-  const groups = ["Look", "Apps", "Extensions", "Dotfiles"] as const;
+  const groups = ["Look", "Apps", "Games", "Extensions", "Bookmarks", "Fonts", "Dotfiles"] as const;
   return (
     <section className="panel">
       <h2>What to sync</h2>
       <p className="muted">
         Ticked items go to your other computers. Apps and shell startup files go to computers on the
-        same system; look, dotfiles and Chrome extensions go everywhere. Unticking stops syncing and
-        never uninstalls.
+        same system; everything else goes everywhere. Games are installed through Steam, and
+        bookmarks wait until that browser is closed. Unticking stops syncing and never uninstalls.
       </p>
       {candidates.length === 0 && (
         <p className="muted">Nothing on this computer that Slipstra can sync yet.</p>
@@ -404,6 +404,11 @@ function itemName(item: SyncItem): string {
   const name = item.value.name;
   if (typeof name === "string") return name;
   if (typeof item.value.path === "string") return item.value.path;
+  if (typeof item.value.file === "string") return item.value.file;
+  if (typeof item.value.browser === "string" && item.id.startsWith("bookmarks:")) {
+    const b = item.value.browser;
+    return `${b[0]?.toUpperCase()}${b.slice(1)} bookmarks`;
+  }
   if (item.id === "look:dark-mode") return "Light or dark mode";
   return item.id.replace(/^[a-z]+:/, "");
 }

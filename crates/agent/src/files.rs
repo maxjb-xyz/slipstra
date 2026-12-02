@@ -16,15 +16,49 @@ use tracing::{info, warn};
 
 use crate::State;
 
+/// Items whose value carries a file's content: files, fonts and browser bookmarks.
 fn is_file(item: &Item) -> bool {
-    matches!(
+    let placed = matches!(
         item.category,
         Category::File | Category::AppConfig | Category::Dev
-    ) && item.value.get("path").is_some()
+    ) && item.value.get("path").is_some();
+    placed
+        || item.category == Category::Font
+        || item
+            .id
+            .starts_with(slipstra_apply::appliers::bookmarks::PREFIX)
+}
+
+/// Turn `localPath` (a file on this computer, as Share offers it) into the file's content,
+/// so big files aren't read until someone picks them.
+fn read_local(item: &mut Item) -> Result<(), String> {
+    let Some(path) = item.value.remove("localPath") else {
+        return Ok(());
+    };
+    let path = path.as_str().ok_or("localPath isn't text")?.to_string();
+    let meta = std::fs::metadata(&path).map_err(|e| format!("{path}: {e}"))?;
+    if meta.len() > MAX_SNAPSHOT {
+        return Err(format!("{} is over 8 MB, which doesn't sync yet", item.id));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+    let text = (item.category != Category::Font)
+        .then(|| String::from_utf8(bytes.clone()).ok())
+        .flatten();
+    match text {
+        Some(t) => item.value.insert("content".into(), t.into()),
+        None => item.value.insert(
+            "contentBase64".into(),
+            base64::engine::general_purpose::STANDARD
+                .encode(bytes)
+                .into(),
+        ),
+    };
+    Ok(())
 }
 
 /// Move big or binary file contents out of edited items: upload them as chunks and keep only
-/// the chunk ids. `contentBase64` is accepted for binary files.
+/// the chunk ids. `contentBase64` is accepted for binary files, and `localPath` for a file
+/// on this computer.
 pub async fn externalize(state: &Arc<State>, items: Vec<Item>) -> Result<Vec<Item>, String> {
     let dir = slipstra_apply::chunk_dir(&state.data_dir);
     let mut out = Vec::with_capacity(items.len());
@@ -33,6 +67,7 @@ pub async fn externalize(state: &Arc<State>, items: Vec<Item>) -> Result<Vec<Ite
             out.push(item);
             continue;
         }
+        read_local(&mut item)?;
         let bytes = match (
             item.value.get("content").and_then(Value::as_str),
             item.value.get("contentBase64").and_then(Value::as_str),

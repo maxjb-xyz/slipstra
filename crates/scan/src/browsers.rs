@@ -67,6 +67,14 @@ fn chromium_dirs() -> Vec<(&'static str, PathBuf)> {
     out
 }
 
+/// The data folder of a Chromium-family browser ("Chrome", "Edge", "Brave", "Chromium").
+pub fn chromium_dir(browser: &str) -> Option<PathBuf> {
+    chromium_dirs()
+        .into_iter()
+        .find(|(b, _)| *b == browser)
+        .map(|(_, d)| d)
+}
+
 fn firefox_dir() -> Option<PathBuf> {
     if cfg!(windows) {
         std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"Mozilla\Firefox"))

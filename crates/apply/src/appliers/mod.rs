@@ -1,9 +1,12 @@
 //! The appliers that ship with the agent.
 
+pub mod bookmarks;
 pub mod extension;
 pub mod file;
+pub mod font;
 pub mod look;
 pub mod package;
+pub mod steam;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -21,8 +24,16 @@ pub fn builtin(
     catalog: BTreeMap<String, CatalogApp>,
     chunks: std::path::PathBuf,
 ) -> Vec<Box<dyn Applier>> {
+    let files = || file::FileApplier::new(crate::paths::home()).with_chunks(chunks.clone());
     vec![
-        Box::new(file::FileApplier::new(crate::paths::home()).with_chunks(chunks)),
+        Box::new(files()),
+        Box::new(font::Fonts::new(os, shell.clone(), files())),
+        Box::new(bookmarks::Bookmarks::new(os, shell.clone(), files())),
+        Box::new(steam::SteamGames::new(
+            os,
+            shell.clone(),
+            slipstra_scan::steam::candidate_roots(),
+        )),
         Box::new(look::DarkMode::new(os, shell.clone())),
         Box::new(extension::ChromeExtensions::new(
             os,

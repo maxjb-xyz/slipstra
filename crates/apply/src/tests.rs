@@ -518,3 +518,162 @@ fn chunked_files_wait_for_their_chunks() {
         .unwrap()
         .contains("bad chunk id"));
 }
+
+#[test]
+fn steam_games_are_installed_through_steam_once() {
+    use crate::appliers::steam::SteamGames;
+    let f = fixture();
+    let root = f.home.join("Steam");
+    std::fs::create_dir_all(root.join("steamapps")).unwrap();
+    std::fs::write(
+        root.join("steamapps/appmanifest_570.acf"),
+        r#""AppState" { "appid" "570" "name" "Dota 2" }"#,
+    )
+    .unwrap();
+    let shell = Arc::new(FakeShell::default());
+    let e = engine(
+        &f,
+        vec![Box::new(SteamGames::new(
+            Os::Linux,
+            shell.clone(),
+            vec![root.clone()],
+        ))],
+    );
+    let dota = item(
+        "steam:570",
+        Category::App,
+        json!({ "appId": 570, "name": "Dota 2" }),
+    );
+    let bg3 = item(
+        "steam:1086940",
+        Category::App,
+        json!({ "appId": 1086940, "name": "Baldur's Gate 3" }),
+    );
+    let plan = e.plan(&[dota.clone(), bg3.clone()], &ctx()).unwrap();
+    assert!(plan.iter().all(|s| s.skip.is_none()));
+    assert!(plan[1].description.contains("ask Steam to install Dota 2"));
+    let entry = e
+        .apply(&[dota.clone(), bg3.clone()], &ctx(), "test")
+        .unwrap();
+    // The installed game is left alone; the other one goes to Steam.
+    assert_eq!(shell.calls(), vec!["xdg-open steam://install/1086940"]);
+    // Undo never uninstalls.
+    e.undo(&entry.id).unwrap();
+    assert_eq!(shell.calls().len(), 1);
+
+    // Without Steam, the step waits.
+    let none = engine(
+        &f,
+        vec![Box::new(SteamGames::new(
+            Os::Linux,
+            shell,
+            vec![f.home.join("nope")],
+        ))],
+    );
+    let plan = none.plan(&[bg3], &ctx()).unwrap();
+    assert_eq!(
+        plan[0].skip.as_deref(),
+        Some("Steam isn't installed on this computer")
+    );
+}
+
+fn font_item(chunk: &str) -> Item {
+    item(
+        "font:Inter.ttf",
+        Category::Font,
+        json!({ "file": "Inter.ttf", "chunks": [chunk], "bytes": 4 }),
+    )
+}
+
+#[test]
+fn fonts_install_per_user_and_undo_cleanly() {
+    use crate::appliers::font::Fonts;
+    let f = fixture();
+    let chunks = f.data.join("chunks");
+    let id = "c".repeat(64);
+    std::fs::create_dir_all(&chunks).unwrap();
+    std::fs::write(chunks.join(&id), b"font").unwrap();
+    let files = || FileApplier::new(Some(f.home.clone())).with_chunks(chunks.clone());
+
+    let shell = Arc::new(FakeShell::default());
+    let e = Engine::new(
+        vec![Box::new(Fonts::new(Os::Linux, shell.clone(), files()))],
+        Timeline::open(&f.data).unwrap(),
+    );
+    let entry = e.apply(&[font_item(&id)], &ctx(), "test").unwrap();
+    let path = f.home.join(".local/share/fonts/Inter.ttf");
+    assert_eq!(std::fs::read(&path).unwrap(), b"font");
+    e.undo(&entry.id).unwrap();
+    assert!(!path.exists());
+
+    // Windows registers the font under HKCU, and undo takes the entry away.
+    let win = Arc::new(FakeShell::default());
+    let fonts = Fonts::new(Os::Windows, win.clone(), files());
+    fonts.apply(&font_item(&id)).unwrap();
+    assert!(f
+        .home
+        .join("AppData/Local/Microsoft/Windows/Fonts/Inter.ttf")
+        .exists());
+    assert!(win.calls()[0].starts_with(
+        r"reg add HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts /v Inter (TrueType)"
+    ));
+    fonts
+        .restore(&font_item(&id), &json!({ "exists": false }))
+        .unwrap();
+    assert!(win.calls()[1].starts_with("reg delete"));
+
+    // Names that could leave the font folder are refused.
+    assert!(!crate::appliers::font::valid_font_file("../evil.ttf"));
+    assert!(!crate::appliers::font::valid_font_file("notes.txt"));
+    assert!(crate::appliers::font::valid_font_file("Fira Code.OTF"));
+}
+
+#[test]
+fn bookmarks_wait_for_the_browser_to_close_and_undo() {
+    use crate::appliers::bookmarks::Bookmarks;
+    let f = fixture();
+    let profile = f.home.join(".config/google-chrome/Default");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::write(profile.join("Bookmarks"), r#"{"roots":{},"version":1}"#).unwrap();
+    let shell = Arc::new(FakeShell::default());
+    shell.answer("pgrep -x chrome", true, "123");
+    let e = Engine::new(
+        vec![Box::new(Bookmarks::new(
+            Os::Linux,
+            shell.clone(),
+            FileApplier::new(Some(f.home.clone())),
+        ))],
+        Timeline::open(&f.data).unwrap(),
+    );
+    let incoming = item(
+        "bookmarks:chrome",
+        Category::AppConfig,
+        json!({
+            "browser": "chrome",
+            "content": r#"{"checksum":"x","roots":{"bookmark_bar":{"children":[{"type":"url","url":"https://a.example"}]}},"sync_metadata":"y","version":1}"#
+        }),
+    );
+    let plan = e.plan(std::slice::from_ref(&incoming), &ctx()).unwrap();
+    assert_eq!(
+        plan[0].skip.as_deref(),
+        Some("waiting for Chrome to be closed")
+    );
+
+    shell.answer("pgrep -x chrome", false, "");
+    let entry = e
+        .apply(std::slice::from_ref(&incoming), &ctx(), "test")
+        .unwrap();
+    let written: Value =
+        serde_json::from_slice(&std::fs::read(profile.join("Bookmarks")).unwrap()).unwrap();
+    assert!(written.get("checksum").is_none());
+    assert!(written.get("sync_metadata").is_none());
+    assert_eq!(
+        written["roots"]["bookmark_bar"]["children"][0]["url"],
+        "https://a.example"
+    );
+    e.undo(&entry.id).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(profile.join("Bookmarks")).unwrap(),
+        r#"{"roots":{},"version":1}"#
+    );
+}

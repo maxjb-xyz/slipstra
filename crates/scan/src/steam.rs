@@ -104,7 +104,8 @@ pub fn parse_manifest(text: &str) -> Option<SteamGame> {
     })
 }
 
-fn candidate_roots() -> Vec<PathBuf> {
+/// Where Steam keeps its files on this OS, most likely first.
+pub fn candidate_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {

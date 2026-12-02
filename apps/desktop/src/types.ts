@@ -129,7 +129,7 @@ export interface SyncedItems {
 export interface ShareCandidate {
   item: SyncItem;
   label: string;
-  group: "Apps" | "Extensions" | "Look" | "Dotfiles";
+  group: "Apps" | "Games" | "Extensions" | "Bookmarks" | "Fonts" | "Look" | "Dotfiles";
   detail?: string;
   synced: boolean;
 }
