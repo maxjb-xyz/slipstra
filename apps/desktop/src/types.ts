@@ -135,15 +135,19 @@ export interface ShareCandidate {
     | "Look"
     | "Settings"
     | "Apps"
+    | "Developer tools"
     | "App settings"
     | "Games"
     | "Game saves"
     | "Extensions"
     | "Bookmarks"
     | "Fonts"
-    | "Dotfiles";
+    | "Dotfiles"
+    | "SSH keys";
   detail?: string;
   synced: boolean;
+  /** SSH keys: only synced when ticked one by one. */
+  sensitive?: boolean;
 }
 
 export interface ClipboardState {

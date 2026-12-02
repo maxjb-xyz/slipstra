@@ -1031,3 +1031,110 @@ fn lists_updates_for_catalog_apps_only() {
     assert_eq!(got[0].latest.as_deref(), Some("1.96.0"));
     assert!(got[0].can_roll_back);
 }
+
+#[test]
+fn cargo_and_npm_globals_install_and_undo() {
+    use crate::appliers::dev_tool::DevTools;
+    let shell = Arc::new(FakeShell::default());
+    shell.answer("cargo install --list", true, "bat v0.24.0:\n    bat\n");
+    let tools = DevTools::new(Os::Linux, shell.clone());
+    let watch = item(
+        "tool:cargo:cargo-watch",
+        Category::Dev,
+        json!({ "manager": "cargo", "name": "cargo-watch" }),
+    );
+    assert_eq!(
+        tools.describe(&Action::Add, &watch),
+        "cargo install cargo-watch"
+    );
+    let before = tools.capture(&watch).unwrap();
+    tools.apply(&watch).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"cargo install --locked cargo-watch".into()));
+    shell.answer(
+        "cargo install --list",
+        true,
+        "bat v0.24.0:\n    bat\ncargo-watch v8.5.2:\n    cargo-watch\n",
+    );
+    tools.restore(&watch, &before).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"cargo uninstall cargo-watch".into()));
+
+    let bad = item(
+        "tool:npm:x",
+        Category::Dev,
+        json!({ "manager": "npm", "name": "--prefix=/etc" }),
+    );
+    assert!(tools.check(&Action::Add, &bad).is_err());
+    let win = DevTools::new(Os::Windows, shell.clone());
+    let ts = item(
+        "tool:npm:typescript",
+        Category::Dev,
+        json!({ "manager": "npm", "name": "typescript" }),
+    );
+    win.apply(&ts).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"npm.cmd install -g typescript".into()));
+}
+
+#[test]
+fn templated_files_get_this_computers_home_folder() {
+    let f = fixture();
+    let e = engine(&f, vec![]);
+    let mut gitconfig = file_item(
+        "dev:.gitconfig",
+        "~/.gitconfig",
+        "[include]\n  path = {{home}}/.gitconfig.local\n",
+    );
+    gitconfig.value.insert("template".into(), true.into());
+    e.apply(&[gitconfig], &ctx(), "test").unwrap();
+    let home = f.home.to_string_lossy().replace('\\', "/");
+    assert_eq!(
+        std::fs::read_to_string(f.home.join(".gitconfig")).unwrap(),
+        format!("[include]\n  path = {home}/.gitconfig.local\n")
+    );
+}
+
+#[test]
+fn ssh_keys_are_private_and_never_replace_another_key() {
+    use crate::appliers::ssh_key::SshKeys;
+    let f = fixture();
+    let keys = SshKeys::new(FileApplier::new(Some(f.home.clone())));
+    let key = item(
+        "ssh_key:id_ed25519",
+        Category::Dev,
+        json!({ "name": "id_ed25519", "content": "PRIVATE", "public": "ssh-ed25519 AAAA ada@mac" }),
+    );
+    let before = keys.capture(&key).unwrap();
+    keys.check(&Action::Add, &key).unwrap();
+    keys.apply(&key).unwrap();
+    let private = f.home.join(".ssh/id_ed25519");
+    assert_eq!(std::fs::read_to_string(&private).unwrap(), "PRIVATE");
+    assert_eq!(
+        std::fs::read_to_string(f.home.join(".ssh/id_ed25519.pub")).unwrap(),
+        "ssh-ed25519 AAAA ada@mac"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&private).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    keys.restore(&key, &before).unwrap();
+    assert!(!private.exists());
+
+    std::fs::write(&private, "ANOTHER").unwrap();
+    assert!(keys
+        .check(&Action::Add, &key)
+        .unwrap_err()
+        .contains("a different key"));
+    let bad = item(
+        "ssh_key:x",
+        Category::Dev,
+        json!({ "name": "../authorized_keys", "content": "x" }),
+    );
+    assert!(keys.check(&Action::Add, &bad).is_err());
+}

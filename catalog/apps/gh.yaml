@@ -1,0 +1,7 @@
+id: gh
+name: GitHub CLI
+commands: [gh]
+packages:
+  winget: GitHub.cli
+  brew: gh
+  apt: gh

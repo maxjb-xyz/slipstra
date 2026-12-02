@@ -1,6 +1,7 @@
 id: vscode
 name: Visual Studio Code
 aliases: ["Code"]
+commands: [code]
 packages:
   winget: Microsoft.VisualStudioCode
   brew_cask: visual-studio-code

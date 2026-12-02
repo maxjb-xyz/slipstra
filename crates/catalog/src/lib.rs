@@ -86,6 +86,9 @@ pub struct CatalogApp {
     #[serde(default)]
     pub aliases: Vec<String>,
     pub packages: Packages,
+    /// Command-line programs that show the app is installed, e.g. `rg` for ripgrep.
+    #[serde(default)]
+    pub commands: Vec<String>,
     /// The catalog app to install instead on an OS this one has no package for, e.g.
     /// CotEditor on macOS for Notepad++.
     #[serde(default)]
@@ -184,6 +187,16 @@ pub fn normalize(name: &str) -> String {
         );
     }
     out
+}
+
+/// The catalog app a command on PATH belongs to.
+pub fn find_by_command<'a>(
+    catalog: &'a BTreeMap<String, CatalogApp>,
+    command: &str,
+) -> Option<&'a CatalogApp> {
+    catalog
+        .values()
+        .find(|app| app.commands.iter().any(|c| c == command))
 }
 
 /// Find the catalog app for a name from an installed-app list.

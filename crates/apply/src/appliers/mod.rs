@@ -2,6 +2,7 @@
 
 pub mod app_config;
 pub mod bookmarks;
+pub mod dev_tool;
 pub mod extension;
 pub mod file;
 pub mod font;
@@ -9,6 +10,7 @@ pub mod game_save;
 pub mod look;
 pub mod package;
 pub mod settings;
+pub mod ssh_key;
 pub mod steam;
 pub mod update;
 
@@ -31,6 +33,8 @@ pub fn builtin(
     let files = || file::FileApplier::new(crate::paths::home()).with_chunks(chunks.clone());
     vec![
         Box::new(app_config::AppConfigs::new(os, catalog.clone(), files())),
+        Box::new(dev_tool::DevTools::new(os, shell.clone())),
+        Box::new(ssh_key::SshKeys::new(files())),
         Box::new(files()),
         Box::new(font::Fonts::new(os, shell.clone(), files())),
         Box::new(bookmarks::Bookmarks::new(os, shell.clone(), files())),

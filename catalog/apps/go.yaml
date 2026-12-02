@@ -1,0 +1,7 @@
+id: go
+name: Go
+commands: [go]
+packages:
+  winget: GoLang.Go
+  brew: go
+  apt: golang-go

@@ -11,6 +11,9 @@
 //! - OS settings that mean the same everywhere, like showing file extensions
 //!   (`setting:<id>`, see [`crate::settings`]);
 //! - Chrome extensions from the Web Store, everywhere (`extension:chrome:<id>`);
+//! - command-line tools on PATH that the catalog knows (`app:<id>`), and packages from
+//!   `cargo install` and `npm install -g` (`tool:<manager>:<name>`), everywhere;
+//! - SSH keys, only one by one (`ssh_key:<name>`, marked `sensitive`);
 //! - dotfiles found by the dev scan (`dev:<path>`): shell startup files per OS, the rest
 //!   everywhere. Files that usually hold secrets (`.npmrc`) and folders aren't offered;
 //! - Steam games, everywhere (`steam:<app id>`), installed through Steam on other computers;
@@ -46,6 +49,9 @@ pub struct Candidate {
     pub detail: Option<String>,
     /// Whether the synced profile already has this item. Filled in by the agent.
     pub synced: bool,
+    /// Never picked by "everything": SSH keys are synced only one by one, by choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sensitive: bool,
 }
 
 const OSES: [Os; 3] = [Os::Windows, Os::Macos, Os::Linux];
@@ -109,11 +115,38 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
                 group: "Apps".into(),
                 detail: None,
                 synced: false,
+                sensitive: false,
             },
         );
     }
+    // Command-line tools on PATH that the catalog knows, unless already offered as apps.
+    let mut tools: BTreeMap<String, Candidate> = BTreeMap::new();
+    for command in &report.dev.tools {
+        let Some(app) = slipstra_catalog::find_by_command(catalog, command) else {
+            continue;
+        };
+        if !app.installable_on(report.os) || apps.contains_key(&app.id) {
+            continue;
+        }
+        found_apps.insert(&app.id, app);
+        tools.entry(app.id.clone()).or_insert_with(|| Candidate {
+            item: item(
+                format!("app:{}", app.id),
+                Category::App,
+                app_scope(app, report.os),
+                json!({}),
+            ),
+            label: app.name.clone(),
+            group: "Developer tools".into(),
+            detail: Some(command.clone()),
+            synced: false,
+            sensitive: false,
+        });
+    }
     let mut apps: Vec<Candidate> = apps.into_values().collect();
     apps.sort_by_key(|c| c.label.to_lowercase());
+    let mut tools: Vec<Candidate> = tools.into_values().collect();
+    tools.sort_by_key(|c| c.label.to_lowercase());
 
     let mut extensions: BTreeMap<String, Candidate> = BTreeMap::new();
     for ext in report
@@ -138,6 +171,7 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
                 group: "Extensions".into(),
                 detail: Some("Chrome".into()),
                 synced: false,
+                sensitive: false,
             });
     }
     let mut extensions: Vec<Candidate> = extensions.into_values().collect();
@@ -156,6 +190,7 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
             group: "Look".into(),
             detail: Some(if dark { "Dark" } else { "Light" }.into()),
             synced: false,
+            sensitive: false,
         });
     }
     let home = crate::home();
@@ -166,6 +201,8 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
         .unwrap_or_default();
     out.extend(settings(report));
     out.extend(apps);
+    out.extend(tools);
+    out.extend(globals(report));
     out.extend(configs.iter().cloned());
     out.extend(extensions);
     out.extend(games(report));
@@ -173,6 +210,7 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
     out.extend(bookmarks(report, crate::browsers::chromium_dir));
     out.extend(fonts(report));
     if let Some(home) = home {
+        out.extend(ssh_keys(&home, &report.dev.ssh_keys));
         // A dotfile an app's settings already cover (`.wezterm.lua`) is offered once.
         let covered: Vec<&Value> = configs.iter().map(|c| &c.item.value["localPath"]).collect();
         out.extend(
@@ -205,11 +243,63 @@ pub fn saves(report: &ScanReport) -> Vec<Candidate> {
             group: "Game saves".into(),
             detail: Some(format_size(s.size_bytes)),
             synced: false,
+            sensitive: false,
         })
         .collect()
 }
 
 const MAX_SAVES: u64 = 8 * 1024 * 1024;
+
+/// Packages from `cargo install` and `npm install -g`, everywhere (`tool:<manager>:<name>`).
+pub fn globals(report: &ScanReport) -> Vec<Candidate> {
+    report
+        .dev
+        .globals
+        .iter()
+        .map(|g| Candidate {
+            item: item(
+                format!("tool:{}:{}", g.manager, g.name),
+                Category::Dev,
+                Scope::Everywhere,
+                json!({ "manager": g.manager, "name": g.name }),
+            ),
+            label: g.name.clone(),
+            group: "Developer tools".into(),
+            detail: Some(g.manager.clone()),
+            synced: false,
+            sensitive: false,
+        })
+        .collect()
+}
+
+/// SSH keys, everywhere (`ssh_key:<name>`). Only offered, never picked for the person: the
+/// private key is read when it's picked, and travels end-to-end encrypted like everything.
+pub fn ssh_keys(home: &std::path::Path, names: &[String]) -> Vec<Candidate> {
+    let dir = home.join(".ssh");
+    names
+        .iter()
+        .filter_map(|name| {
+            let public = std::fs::read_to_string(dir.join(format!("{name}.pub"))).ok()?;
+            Some(Candidate {
+                item: item(
+                    format!("ssh_key:{name}"),
+                    Category::Dev,
+                    Scope::Everywhere,
+                    json!({
+                        "name": name,
+                        "public": public,
+                        "localPath": dir.join(name).to_string_lossy(),
+                    }),
+                ),
+                label: name.clone(),
+                group: "SSH keys".into(),
+                detail: public.split_whitespace().nth(2).map(str::to_string),
+                synced: false,
+                sensitive: true,
+            })
+        })
+        .collect()
+}
 
 /// OS settings, like showing file extensions, everywhere (`setting:<id>`).
 pub fn settings(report: &ScanReport) -> Vec<Candidate> {
@@ -229,6 +319,7 @@ pub fn settings(report: &ScanReport) -> Vec<Candidate> {
                 group: "Settings".into(),
                 detail: Some(if s.on { "On" } else { "Off" }.into()),
                 synced: false,
+                sensitive: false,
             })
         })
         .collect()
@@ -270,6 +361,7 @@ pub fn app_configs(home: &std::path::Path, os: Os, apps: &[&CatalogApp]) -> Vec<
                 group: "App settings".into(),
                 detail: None,
                 synced: false,
+                sensitive: false,
             });
         }
     }
@@ -295,6 +387,7 @@ pub fn games(report: &ScanReport) -> Vec<Candidate> {
             group: "Games".into(),
             detail: (g.size_bytes > 0).then(|| format_size(g.size_bytes)),
             synced: false,
+            sensitive: false,
         })
         .collect()
 }
@@ -342,6 +435,7 @@ pub fn bookmarks(
             group: "Bookmarks".into(),
             detail: Some(format!("{count} bookmarks")),
             synced: false,
+            sensitive: false,
         });
     }
     out
@@ -373,6 +467,7 @@ pub fn fonts(report: &ScanReport) -> Vec<Candidate> {
             group: "Fonts".into(),
             detail: None,
             synced: false,
+            sensitive: false,
         })
         .collect()
 }
@@ -409,7 +504,10 @@ pub fn dotfiles(home: &std::path::Path, rels: &[String], os: Os) -> Vec<Candidat
         let rel = rel.replace('\\', "/");
         let shown = format!("~/{rel}");
         let value = match String::from_utf8(bytes) {
-            Ok(text) => json!({ "path": shown, "content": text }),
+            Ok(text) => match slipstra_core::template::make(&text, &home.to_string_lossy()) {
+                Some(t) => json!({ "path": shown, "content": t, "template": true }),
+                None => json!({ "path": shown, "content": text }),
+            },
             Err(e) => json!({
                 "path": shown,
                 "contentBase64": base64::engine::general_purpose::STANDARD.encode(e.into_bytes()),
@@ -426,6 +524,7 @@ pub fn dotfiles(home: &std::path::Path, rels: &[String], os: Os) -> Vec<Candidat
             group: "Dotfiles".into(),
             detail: None,
             synced: false,
+            sensitive: false,
         });
     }
     out
@@ -537,6 +636,21 @@ mod tests {
         assert_eq!(got[0].item.scope, Scope::Everywhere);
         assert_eq!(got[2].item.scope, Scope::Everywhere);
         assert_eq!(got[3].item.category, Category::Extension);
+    }
+
+    #[test]
+    fn offers_command_line_tools_the_catalog_knows() {
+        let catalog = slipstra_catalog::builtin();
+        let mut r = report(Os::Macos);
+        r.dev.tools = ["rg", "code", "made-up-tool"].map(String::from).to_vec();
+        let got = candidates(&r, &catalog);
+        let tools: Vec<&str> = got
+            .iter()
+            .filter(|c| c.group == "Developer tools")
+            .map(|c| c.item.id.as_str())
+            .collect();
+        // VS Code is already offered under Apps.
+        assert_eq!(tools, ["app:ripgrep"]);
     }
 
     #[test]

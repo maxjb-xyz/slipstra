@@ -91,7 +91,13 @@ pub async fn apply(state: Arc<State>, mut items: Vec<Item>, source: &'static str
     crate::files::prefetch(&state, &items).await;
     let joined = tokio::task::spawn_blocking(move || {
         let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
-        engine.apply(&items, &state.ctx, source)
+        // One item that fails here (an app that won't install) is put back on its own and
+        // tried again next time; it doesn't hold up everything else.
+        let opts = slipstra_apply::ApplyOptions {
+            keep_going: true,
+            progress: None,
+        };
+        engine.apply_with(&items, &state.ctx, source, &opts)
     })
     .await;
     match joined {

@@ -1,0 +1,6 @@
+id: starship
+name: Starship
+commands: [starship]
+packages:
+  winget: Starship.Starship
+  brew: starship

@@ -1,6 +1,7 @@
 id: python
 name: Python 3
 aliases: ["Python"]
+commands: [python3]
 packages:
   winget: Python.Python.3.13
   brew: python@3.13

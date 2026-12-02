@@ -1,5 +1,6 @@
 id: git
 name: Git
+commands: [git]
 packages:
   winget: Git.Git
   brew: git

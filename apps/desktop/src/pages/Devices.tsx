@@ -345,6 +345,7 @@ function WhatToSync() {
     "Look",
     "Settings",
     "Apps",
+    "Developer tools",
     "App settings",
     "Games",
     "Game saves",
@@ -352,6 +353,7 @@ function WhatToSync() {
     "Bookmarks",
     "Fonts",
     "Dotfiles",
+    "SSH keys",
   ] as const;
   return (
     <section className="panel">
@@ -372,6 +374,12 @@ function WhatToSync() {
         return (
           <div key={g}>
             <h3>{g}</h3>
+            {g === "SSH keys" && (
+              <p className="muted">
+                A key you tick goes to your other computers, end-to-end encrypted. A different key
+                with the same name on another computer is never replaced.
+              </p>
+            )}
             <ul className="list share">
               {rows.map((c) => (
                 <li key={c.item.id}>

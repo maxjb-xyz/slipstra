@@ -1,0 +1,6 @@
+id: kubectl
+name: kubectl
+commands: [kubectl]
+packages:
+  winget: Kubernetes.kubectl
+  brew: kubernetes-cli

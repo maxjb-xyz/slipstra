@@ -1,5 +1,6 @@
 id: neovim
 name: Neovim
+commands: [nvim]
 packages:
   winget: Neovim.Neovim
   brew: neovim

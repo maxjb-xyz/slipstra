@@ -1,0 +1,6 @@
+id: tmux
+name: tmux
+commands: [tmux]
+packages:
+  brew: tmux
+  apt: tmux

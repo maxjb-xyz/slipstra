@@ -1,6 +1,7 @@
 id: rustup
 name: Rust (rustup)
 aliases: ["Rustup"]
+commands: [rustup]
 packages:
   winget: Rustlang.Rustup
   brew: rustup

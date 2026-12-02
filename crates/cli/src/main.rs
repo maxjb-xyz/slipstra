@@ -874,11 +874,13 @@ async fn run() -> anyhow::Result<()> {
             }
             let wanted = |c: &Value| {
                 let id = s(&c["item"], "id");
-                all || items.iter().any(|w| {
-                    w == id
-                        || id.rsplit(':').next() == Some(w.as_str())
-                        || w.eq_ignore_ascii_case(s(c, "label"))
-                })
+                // SSH keys are only synced when named one by one.
+                (all && c["sensitive"] != true)
+                    || items.iter().any(|w| {
+                        w == id
+                            || id.rsplit(':').next() == Some(w.as_str())
+                            || w.eq_ignore_ascii_case(s(c, "label"))
+                    })
             };
             let mut edits = Vec::new();
             for c in candidates.iter().filter(|c| wanted(c)) {

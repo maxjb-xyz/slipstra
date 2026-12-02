@@ -62,6 +62,18 @@ impl FileApplier {
 
     /// The file's bytes: inline text, or its chunks from the local folder.
     pub fn content(&self, item: &Item) -> std::result::Result<Vec<u8>, String> {
+        let bytes = self.raw_content(item)?;
+        // Home folder paths come back as this computer's (slipstra_core::template).
+        if item.value.get("template").and_then(Value::as_bool) == Some(true) {
+            if let (Some(home), Ok(text)) = (&self.home, std::str::from_utf8(&bytes)) {
+                let home = home.to_string_lossy();
+                return Ok(slipstra_core::template::render(text, &home).into_bytes());
+            }
+        }
+        Ok(bytes)
+    }
+
+    fn raw_content(&self, item: &Item) -> std::result::Result<Vec<u8>, String> {
         if let Some(text) = str_field(item, "content") {
             return Ok(text.as_bytes().to_vec());
         }
