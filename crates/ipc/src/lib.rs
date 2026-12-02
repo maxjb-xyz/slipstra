@@ -69,6 +69,11 @@ pub enum Request {
     SyncStatus,
     /// What on this computer can be synced, each marked if it's synced already.
     Share,
+    /// Keep synced items off this computer (`skip: true`), or sync them here again.
+    Skip {
+        item_ids: Vec<String>,
+        skip: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +114,9 @@ pub enum Response {
     Sync {
         status: serde_json::Value,
         items: serde_json::Value,
+        /// This computer's id in device-scoped items.
+        #[serde(default)]
+        device_id: String,
     },
     /// `slipstra_scan::share::Candidate` list.
     Share {

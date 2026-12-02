@@ -75,6 +75,17 @@ enum Command {
     /// Change synced items from a file (a profile or a list of items). They're applied here
     /// and on your other computers.
     Edit { file: PathBuf },
+    /// Keep this computer as it is for these items: changes from your other computers stop
+    /// applying here. Nothing is removed.
+    Skip {
+        #[arg(required = true)]
+        items: Vec<String>,
+    },
+    /// Sync items on this computer again after `skip` or an undo.
+    Resume {
+        #[arg(required = true)]
+        items: Vec<String>,
+    },
     /// Choose what on this computer to sync. With no arguments, lists what can be synced.
     Share {
         /// Item ids or names to start syncing, e.g. `app:vscode` or "uBlock Origin".
@@ -403,7 +414,12 @@ async fn run() -> anyhow::Result<()> {
             }
         }
         Command::Sync { json } => {
-            if let Response::Sync { status, items } = agent(Request::SyncStatus).await? {
+            if let Response::Sync {
+                status,
+                items,
+                device_id: me,
+            } = agent(Request::SyncStatus).await?
+            {
                 if json {
                     println!(
                         "{}",
@@ -431,13 +447,24 @@ async fn run() -> anyhow::Result<()> {
                     let items = items.as_array().cloned().unwrap_or_default();
                     println!("{} synced item(s)", items.len());
                     for i in &items {
-                        let scope = i.get("scope").map(|sc| s(sc, "layer")).unwrap_or("");
-                        let deleted = if i.get("deleted") == Some(&Value::Bool(true)) {
-                            " (removed)"
-                        } else {
-                            ""
+                        let scope = &i["scope"];
+                        let deleted = i.get("deleted") == Some(&Value::Bool(true));
+                        let label = match s(scope, "layer") {
+                            "device" if s(scope, "deviceId") == me => {
+                                let skipped = i["excludedOn"]
+                                    .as_array()
+                                    .is_some_and(|d| d.iter().any(|d| d.as_str() == Some(&me)));
+                                match (deleted, skipped) {
+                                    (true, _) => continue,
+                                    (false, true) => "[this computer] not synced here".to_string(),
+                                    (false, false) => "[this computer] kept as it is".to_string(),
+                                }
+                            }
+                            layer => {
+                                format!("[{layer}]{}", if deleted { " (removed)" } else { "" })
+                            }
                         };
-                        println!("  {} [{scope}]{deleted}", s(i, "id"));
+                        println!("  {} {label}", s(i, "id"));
                     }
                 }
             }
@@ -447,6 +474,26 @@ async fn run() -> anyhow::Result<()> {
             let n = items.len();
             agent(Request::Edit { items }).await?;
             println!("Saved {n} item(s). They're applied here and sent to your other computers.");
+        }
+        Command::Skip { items } => {
+            let n = items.len();
+            agent(Request::Skip {
+                item_ids: items,
+                skip: true,
+            })
+            .await?;
+            println!(
+                "This computer keeps {n} item(s) as they are. Run `slipstra resume` to sync them again."
+            );
+        }
+        Command::Resume { items } => {
+            let n = items.len();
+            agent(Request::Skip {
+                item_ids: items,
+                skip: false,
+            })
+            .await?;
+            println!("{n} item(s) sync to this computer again.");
         }
         Command::Share { items, all, stop } => {
             let Response::Share { candidates } = agent(Request::Share).await? else {

@@ -2,7 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use slipstra_core::Item;
+use slipstra_apply::{Entry, Outcome};
+use slipstra_core::layers::{keep_override, skip_override};
+use slipstra_core::{Item, Scope};
 use slipstra_ipc::SyncState;
 use slipstra_sync::{Config, Replica, Status};
 use tokio::sync::{watch, Notify};
@@ -40,6 +42,95 @@ pub async fn apply(state: Arc<State>, items: Vec<Item>, source: &'static str) {
         Ok(Err(e)) => warn!(error = %e, "applying synced profile failed"),
         Err(e) => warn!(error = %e, "apply task failed"),
     }
+}
+
+/// Keep this computer as it is for these items (pinned at what's applied here, or kept
+/// off if they aren't here), or sync them here again; then apply the result.
+pub async fn skip(state: Arc<State>, item_ids: &[String], skip: bool) -> Result<(), String> {
+    let applied = {
+        let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
+        engine.timeline().applied().map_err(|e| e.to_string())?
+    };
+    let guard = state.sync.lock().await;
+    let rt = guard
+        .as_ref()
+        .ok_or("sign in and approve this computer to sync")?;
+    let all = {
+        let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+        let mut edits = Vec::new();
+        for id in item_ids {
+            let shared = r
+                .items()
+                .iter()
+                .filter(|i| i.id == *id)
+                .min_by_key(|i| matches!(i.scope, Scope::Device { .. }))
+                .ok_or_else(|| format!("{id} isn't synced"))?;
+            let device = &state.ctx.device_id;
+            // Keep what's here now; only an item that isn't here is skipped outright.
+            edits.push(match applied.iter().find(|i| i.id == *id) {
+                Some(here) if skip => keep_override(here, device),
+                _ => skip_override(shared, device, skip),
+            });
+        }
+        r.edit(edits);
+        r.save().map_err(|e| e.to_string())?;
+        r.items().to_vec()
+    };
+    rt.wake.notify_one();
+    drop(guard);
+    apply(state, all, "desktop").await;
+    Ok(())
+}
+
+/// After an undo, keep this computer as it is now: items the undo put back are pinned here
+/// at their earlier value, and items it took away are skipped here. Without this, the next
+/// synced change would re-apply what was just undone.
+pub async fn keep_after_undo(state: &Arc<State>, undo: &Entry) {
+    let ids: Vec<&str> = undo
+        .steps
+        .iter()
+        .filter(|s| s.outcome == Outcome::Restored)
+        .map(|s| s.item.id.as_str())
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let applied = {
+        let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
+        match engine.timeline().applied() {
+            Ok(a) => a,
+            Err(e) => {
+                warn!(error = %e, "couldn't read the applied state after undo");
+                return;
+            }
+        }
+    };
+    let guard = state.sync.lock().await;
+    let Some(rt) = guard.as_ref() else { return };
+    let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
+    let device = &state.ctx.device_id;
+    let edits: Vec<Item> = ids
+        .into_iter()
+        .filter_map(|id| {
+            let shared = r.items().iter().find(|i| i.id == id)?;
+            Some(match applied.iter().find(|i| i.id == id) {
+                Some(before) => keep_override(before, device),
+                None => skip_override(shared, device, true),
+            })
+        })
+        .collect();
+    if edits.is_empty() {
+        return;
+    }
+    info!(
+        items = edits.len(),
+        "keeping this computer as it is after undo"
+    );
+    r.edit(edits);
+    if let Err(e) = r.save() {
+        warn!(error = %e, "couldn't save the replica");
+    }
+    rt.wake.notify_one();
 }
 
 /// Make the running sync match the account: start it once this computer holds the vault,

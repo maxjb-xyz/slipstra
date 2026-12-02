@@ -45,6 +45,7 @@ cargo run -p slipstra-cli -- timeline
 cargo run -p slipstra-cli -- undo
 cargo run -p slipstra-cli -- signin you@example.com   # then: account, devices, approve <id>, recover, signout
 cargo run -p slipstra-cli -- edit items.json     # change synced items; applied here and on your other computers
+cargo run -p slipstra-cli -- skip dev:note        # keep this computer as it is for an item; `resume` syncs it here again
 cargo run -p slipstra-cli -- share               # what on this computer can be synced; `share --all`, `share <id>`, `share --stop <id>`
 cargo run -p slipstra-cli -- sync
 pnpm --filter @slipstra/desktop tauri dev

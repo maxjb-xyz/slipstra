@@ -356,15 +356,17 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
                 Response::Sync {
                     status: to_value(&*rt.status.borrow()),
                     items: to_value(&items),
+                    device_id: state.ctx.device_id.clone(),
                 }
             }
             None => Response::Sync {
                 status: serde_json::Value::Null,
                 items: serde_json::Value::Array(vec![]),
+                device_id: state.ctx.device_id.clone(),
             },
         },
         Request::Undo { entry_id } => {
-            with_engine(state, move |e, _| {
+            let resp = with_engine(state.clone(), move |e, _| {
                 let id = match entry_id {
                     Some(id) => id,
                     None => e
@@ -377,7 +379,17 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
                     entry: to_value(&e.undo(&id)?),
                 })
             })
-            .await
+            .await;
+            if let Response::Entry { entry } = &resp {
+                if let Ok(undo) = serde_json::from_value::<slipstra_apply::Entry>(entry.clone()) {
+                    sync::keep_after_undo(&state, &undo).await;
+                }
+            }
+            resp
         }
+        Request::Skip { item_ids, skip } => match sync::skip(state, &item_ids, skip).await {
+            Ok(()) => Response::Ok,
+            Err(e) => error(e),
+        },
     }
 }

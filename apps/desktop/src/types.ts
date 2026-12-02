@@ -101,7 +101,14 @@ export interface SyncItem {
     | { layer: "device"; deviceId: string };
   version: string;
   deleted?: boolean;
+  excludedOn?: string[];
   value: Record<string, unknown>;
+}
+
+export interface SyncedItems {
+  status: { connected: boolean; pending: number; lastError?: string } | null;
+  items: SyncItem[];
+  deviceId: string;
 }
 
 /** Something on this computer that can be synced. */

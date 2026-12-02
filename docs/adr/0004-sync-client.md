@@ -23,8 +23,15 @@ The agent keeps a local **replica** of the profile: every item on every scope la
 
 Stopping an item marks it deleted. Like every removal, it stops syncing and never uninstalls.
 
+## Keep this computer as it is
+
+A per-computer override is its own device-scoped record, so edits to the shared item on other computers can't overwrite it:
+
+- **Keep**: an item that's applied here is pinned with a device-scoped copy of its current value. An item that isn't here gets a device-scoped record with `excludedOn: [this device]`, so it stays off.
+- **Sync here again**: the device-scoped record is marked deleted. A deleted record drops out before the narrowest scope is picked, so the shared value applies again.
+- **Undo**: undoing a change also keeps the items it put back, pinned at their earlier value (or kept off if the undo removed them). Without this, the next synced change would re-apply what was undone.
+
 ## Known gaps
 
-- Undoing a synced change holds only until the next synced change arrives, which re-applies the profile. A "keep this computer as it is" override (device-scoped item or `excludedOn`) is the real fix and comes with the overrides UI.
 - Conflicting edits are resolved by last writer wins. The losing version isn't shown to the person yet.
 - Snapshots and log compaction are built on the hub but unused, as decided for v1.
