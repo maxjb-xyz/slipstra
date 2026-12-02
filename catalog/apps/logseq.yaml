@@ -1,0 +1,6 @@
+id: logseq
+name: Logseq
+packages:
+  winget: Logseq.Logseq
+  brew_cask: logseq
+  flatpak: com.logseq.Logseq

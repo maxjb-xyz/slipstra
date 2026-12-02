@@ -1,0 +1,7 @@
+id: notepad-plus-plus
+name: Notepad++
+packages:
+  winget: Notepad++.Notepad++
+alternatives:
+  macos: coteditor
+  linux: gnome-text-editor

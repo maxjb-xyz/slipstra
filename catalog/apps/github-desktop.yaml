@@ -1,0 +1,6 @@
+id: github-desktop
+name: GitHub Desktop
+packages:
+  winget: GitHub.GitHubDesktop
+  brew_cask: github
+  flatpak: io.github.shiftey.Desktop

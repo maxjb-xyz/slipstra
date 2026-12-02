@@ -12,3 +12,25 @@ packages:
 ```
 
 Supported package keys: `winget`, `brew`, `brew_cask`, `flatpak`, `apt`, `snap`. Apps with no package on an OS are offered as a manual choice during Move.
+
+Two optional keys carry an app across systems:
+
+```yaml
+id: notepad-plus-plus
+name: Notepad++
+packages:
+  winget: Notepad++.Notepad++
+alternatives: # what to install instead where the app has no package
+  macos: coteditor # another catalog id that installs on that OS
+  linux: gnome-text-editor
+```
+
+```yaml
+configs: # settings files that mean the same on every OS
+  - file: settings.json # unique within the app
+    windows: AppData/Roaming/Code/User/settings.json # relative to home, forward slashes
+    macos: Library/Application Support/Code/User/settings.json
+    linux: # several places: the first whose folder exists is used
+      - .config/Code/User/settings.json
+      - .var/app/com.visualstudio.code/config/Code/User/settings.json
+```

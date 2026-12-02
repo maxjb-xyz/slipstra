@@ -1,0 +1,5 @@
+id: iterm2
+name: iTerm2
+aliases: ["iTerm"]
+packages:
+  brew_cask: iterm2

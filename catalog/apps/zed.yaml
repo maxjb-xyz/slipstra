@@ -1,0 +1,19 @@
+id: zed
+name: Zed
+packages:
+  winget: ZedIndustries.Zed
+  brew_cask: zed
+  flatpak: dev.zed.Zed
+configs:
+  - file: settings.json
+    windows: AppData/Roaming/Zed/settings.json
+    macos: .config/zed/settings.json
+    linux:
+      - .config/zed/settings.json
+      - .var/app/dev.zed.Zed/config/zed/settings.json
+  - file: keymap.json
+    windows: AppData/Roaming/Zed/keymap.json
+    macos: .config/zed/keymap.json
+    linux:
+      - .config/zed/keymap.json
+      - .var/app/dev.zed.Zed/config/zed/keymap.json

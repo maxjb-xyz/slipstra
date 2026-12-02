@@ -1,0 +1,6 @@
+id: keepassxc
+name: KeePassXC
+packages:
+  winget: KeePassXCTeam.KeePassXC
+  brew_cask: keepassxc
+  flatpak: org.keepassxc.KeePassXC

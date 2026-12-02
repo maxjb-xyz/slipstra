@@ -1,0 +1,5 @@
+id: claude
+name: Claude
+packages:
+  winget: Anthropic.Claude
+  brew_cask: claude

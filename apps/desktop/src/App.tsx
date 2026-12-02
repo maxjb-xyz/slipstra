@@ -119,6 +119,7 @@ function Summary({ report, onOpen }: { report: ScanReport; onOpen: () => void })
     ["Extensions", extensions],
     ["Steam games", report.steam?.games.length ?? 0],
     ["Fonts", report.fonts.length],
+    ["Settings", report.settings.length],
     ["Dotfiles", report.dev.dotfiles.length],
   ];
   return (

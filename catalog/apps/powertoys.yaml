@@ -1,0 +1,7 @@
+id: powertoys
+name: PowerToys
+aliases: ["Microsoft PowerToys"]
+packages:
+  winget: Microsoft.PowerToys
+alternatives:
+  macos: raycast

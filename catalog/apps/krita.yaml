@@ -1,0 +1,6 @@
+id: krita
+name: Krita
+packages:
+  winget: KDE.Krita
+  brew_cask: krita
+  flatpak: org.kde.krita

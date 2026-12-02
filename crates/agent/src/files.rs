@@ -16,14 +16,15 @@ use tracing::{info, warn};
 
 use crate::State;
 
-/// Items whose value carries a file's content: files, fonts and browser bookmarks.
+/// Items whose value carries a file's content: files, app settings files, fonts and browser
+/// bookmarks.
 fn is_file(item: &Item) -> bool {
     let placed = matches!(
         item.category,
         Category::File | Category::AppConfig | Category::Dev
     ) && item.value.get("path").is_some();
     placed
-        || item.category == Category::Font
+        || matches!(item.category, Category::Font | Category::AppConfig)
         || item
             .id
             .starts_with(slipstra_apply::appliers::bookmarks::PREFIX)

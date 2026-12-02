@@ -101,13 +101,10 @@ impl Packages {
         self.catalog.get(item.id.strip_prefix("app:")?)
     }
 
-    /// The package manager and package id for this app on this OS.
-    pub fn choose(&self, item: &Item) -> std::result::Result<(Manager, String), String> {
-        let app = self
-            .app(item)
-            .ok_or_else(|| format!("{} isn't in the app catalog yet", item.id))?;
+    /// The package manager and package id for one catalog app on this OS.
+    fn package(&self, app: &CatalogApp) -> Option<(Manager, String)> {
         let p = &app.packages;
-        let found = match self.os {
+        match self.os {
             Os::Windows => p.winget.clone().map(|id| (Manager::Winget, id)),
             Os::Macos => p
                 .brew_cask
@@ -115,14 +112,39 @@ impl Packages {
                 .map(|id| (Manager::BrewCask, id))
                 .or_else(|| p.brew.clone().map(|id| (Manager::Brew, id))),
             Os::Linux => p.flatpak.clone().map(|id| (Manager::Flatpak, id)),
-        };
-        found.ok_or_else(|| {
-            if self.os == Os::Linux && (p.apt.is_some() || p.snap.is_some()) {
-                format!("{} needs admin rights to install here; that comes with the helper in a later update", app.name)
-            } else {
-                format!("{} has no package for this OS yet", app.name)
-            }
-        })
+        }
+    }
+
+    /// The app that's installed for this item here: the app itself, or the catalog's
+    /// alternative on an OS it doesn't run on (CotEditor on a Mac for Notepad++).
+    pub fn target(&self, item: &Item) -> std::result::Result<&CatalogApp, String> {
+        let app = self
+            .app(item)
+            .ok_or_else(|| format!("{} isn't in the app catalog yet", item.id))?;
+        if self.package(app).is_some() {
+            return Ok(app);
+        }
+        if let Some(alt) = app
+            .alternatives
+            .get(self.os)
+            .and_then(|id| self.catalog.get(id))
+            .filter(|a| self.package(a).is_some())
+        {
+            return Ok(alt);
+        }
+        let p = &app.packages;
+        if self.os == Os::Linux && (p.apt.is_some() || p.snap.is_some()) {
+            Err(format!("{} needs admin rights to install here; that comes with the helper in a later update", app.name))
+        } else {
+            Err(format!("{} has no package for this OS yet", app.name))
+        }
+    }
+
+    /// The package manager and package id to install for this item on this OS.
+    pub fn choose(&self, item: &Item) -> std::result::Result<(Manager, String), String> {
+        let app = self.target(item)?;
+        self.package(app)
+            .ok_or_else(|| format!("{} has no package for this OS yet", app.name))
     }
 
     fn resolved(&self, item: &Item) -> Result<(Manager, String)> {
@@ -164,10 +186,15 @@ impl Applier for Packages {
         let name = self
             .app(item)
             .map_or_else(|| item.id.clone(), |a| a.name.clone());
-        match (action, self.choose(item)) {
-            (Action::Remove, _) => format!("stop syncing {name} (stays installed)"),
+        if *action == Action::Remove {
+            return format!("stop syncing {name} (stays installed)");
+        }
+        match (self.target(item), self.choose(item)) {
+            (Ok(t), Ok((m, _))) if t.name != name => {
+                format!("install {} instead of {name}, with {}", t.name, m.label())
+            }
             (_, Ok((m, _))) => format!("install {name} with {}", m.label()),
-            (_, Err(_)) => format!("install {name}"),
+            _ => format!("install {name}"),
         }
     }
 

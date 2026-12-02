@@ -1,0 +1,4 @@
+id: coteditor
+name: CotEditor
+packages:
+  brew_cask: coteditor

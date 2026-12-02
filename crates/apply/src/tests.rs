@@ -360,6 +360,27 @@ fn packages_pick_the_manager_for_each_os() {
 }
 
 #[test]
+fn packages_fall_back_to_the_alternative_on_another_os() {
+    let shell = Arc::new(FakeShell::default());
+    let npp = item("app:notepad-plus-plus", Category::App, json!({}));
+    let p = Packages::new(Os::Macos, shell.clone(), catalog());
+    assert_eq!(
+        p.describe(&Action::Add, &npp),
+        "install CotEditor instead of Notepad++, with Homebrew"
+    );
+    shell.answer("brew list --cask coteditor", false, "");
+    p.apply(&npp).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"brew install --cask coteditor".into()));
+    let p = Packages::new(Os::Windows, shell, catalog());
+    assert_eq!(
+        p.describe(&Action::Add, &npp),
+        "install Notepad++ with winget"
+    );
+}
+
+#[test]
 fn undo_uninstalls_only_what_slipstra_installed() {
     let shell = Arc::new(FakeShell::default());
     shell.answer("flatpak info com.visualstudio.code", false, "");
@@ -676,4 +697,117 @@ fn bookmarks_wait_for_the_browser_to_close_and_undo() {
         std::fs::read_to_string(profile.join("Bookmarks")).unwrap(),
         r#"{"roots":{},"version":1}"#
     );
+}
+
+#[test]
+fn app_settings_go_where_this_os_keeps_them() {
+    use crate::appliers::app_config::AppConfigs;
+    let f = fixture();
+    let configs = |os| AppConfigs::new(os, catalog(), FileApplier::new(Some(f.home.clone())));
+    let settings = item(
+        "app_config:vscode:settings.json",
+        Category::AppConfig,
+        json!({ "app": "vscode", "file": "settings.json", "content": "{\"a\":1}" }),
+    );
+    assert_eq!(
+        configs(Os::Macos).place(&settings).unwrap(),
+        "Library/Application Support/Code/User/settings.json"
+    );
+    // With neither Linux folder there, the first is used; the Flatpak's wins once it exists.
+    assert_eq!(
+        configs(Os::Linux).place(&settings).unwrap(),
+        ".config/Code/User/settings.json"
+    );
+    let flatpak = f
+        .home
+        .join(".var/app/com.visualstudio.code/config/Code/User");
+    std::fs::create_dir_all(&flatpak).unwrap();
+    let linux = configs(Os::Linux);
+    assert_eq!(
+        linux.describe(&Action::Add, &settings),
+        "set up Visual Studio Code's settings.json"
+    );
+    let before = linux.capture(&settings).unwrap();
+    linux.apply(&settings).unwrap();
+    let written = flatpak.join("settings.json");
+    assert_eq!(std::fs::read_to_string(&written).unwrap(), "{\"a\":1}");
+    linux.restore(&settings, &before).unwrap();
+    assert!(!written.exists());
+
+    let unknown = item(
+        "app_config:vscode:nope.json",
+        Category::AppConfig,
+        json!({ "app": "vscode", "file": "nope.json", "content": "" }),
+    );
+    assert!(linux.check(&Action::Add, &unknown).is_err());
+    let elsewhere = item(
+        "app_config:windows-terminal:settings.json",
+        Category::AppConfig,
+        json!({ "app": "windows-terminal", "file": "settings.json", "content": "{}" }),
+    );
+    assert!(linux.check(&Action::Add, &elsewhere).is_err());
+}
+
+#[test]
+fn settings_carry_across_oses_and_undo() {
+    use crate::appliers::settings::Settings;
+    let ext = |on: bool| {
+        item(
+            "setting:show-file-extensions",
+            Category::Setting,
+            json!({ "on": on }),
+        )
+    };
+    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        &format!("reg query {key} /v HideFileExt"),
+        true,
+        "    HideFileExt    REG_DWORD    0x1\r\n",
+    );
+    let win = Settings::new(Os::Windows, shell.clone());
+    assert_eq!(
+        win.describe(&Action::Add, &ext(true)),
+        "turn on \"Show file extensions\""
+    );
+    let before = win.capture(&ext(true)).unwrap();
+    assert_eq!(before, json!({ "values": ["1"] }));
+    win.apply(&ext(true)).unwrap();
+    win.restore(&ext(true), &before).unwrap();
+    let calls = shell.calls();
+    assert_eq!(
+        calls[1],
+        format!("reg add {key} /v HideFileExt /t REG_DWORD /d 0 /f")
+    );
+    assert_eq!(
+        calls[2],
+        format!("reg add {key} /v HideFileExt /t REG_DWORD /d 1 /f")
+    );
+
+    // Not set before on a Mac: undo clears it again.
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        "defaults read NSGlobalDomain AppleShowAllExtensions",
+        false,
+        "",
+    );
+    let mac = Settings::new(Os::Macos, shell.clone());
+    let before = mac.capture(&ext(true)).unwrap();
+    mac.apply(&ext(true)).unwrap();
+    mac.restore(&ext(true), &before).unwrap();
+    assert_eq!(
+        shell.calls()[1..],
+        [
+            "defaults write NSGlobalDomain AppleShowAllExtensions -bool true".to_string(),
+            "defaults delete NSGlobalDomain AppleShowAllExtensions".to_string(),
+        ]
+    );
+
+    // GNOME's Files has no such setting.
+    let linux = Settings::new(Os::Linux, shell);
+    assert!(linux
+        .check(&Action::Add, &ext(true))
+        .unwrap_err()
+        .contains("no match on this OS"));
 }

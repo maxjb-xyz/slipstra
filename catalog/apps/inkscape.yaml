@@ -1,0 +1,6 @@
+id: inkscape
+name: Inkscape
+packages:
+  winget: Inkscape.Inkscape
+  brew_cask: inkscape
+  flatpak: org.inkscape.Inkscape

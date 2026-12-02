@@ -1,0 +1,4 @@
+id: raycast
+name: Raycast
+packages:
+  brew_cask: raycast

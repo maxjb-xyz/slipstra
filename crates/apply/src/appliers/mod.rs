@@ -1,11 +1,13 @@
 //! The appliers that ship with the agent.
 
+pub mod app_config;
 pub mod bookmarks;
 pub mod extension;
 pub mod file;
 pub mod font;
 pub mod look;
 pub mod package;
+pub mod settings;
 pub mod steam;
 
 use std::collections::BTreeMap;
@@ -26,6 +28,7 @@ pub fn builtin(
 ) -> Vec<Box<dyn Applier>> {
     let files = || file::FileApplier::new(crate::paths::home()).with_chunks(chunks.clone());
     vec![
+        Box::new(app_config::AppConfigs::new(os, catalog.clone(), files())),
         Box::new(files()),
         Box::new(font::Fonts::new(os, shell.clone(), files())),
         Box::new(bookmarks::Bookmarks::new(os, shell.clone(), files())),
@@ -35,6 +38,7 @@ pub fn builtin(
             slipstra_scan::steam::candidate_roots(),
         )),
         Box::new(look::DarkMode::new(os, shell.clone())),
+        Box::new(settings::Settings::new(os, shell.clone())),
         Box::new(extension::ChromeExtensions::new(
             os,
             shell.clone(),

@@ -1,0 +1,6 @@
+id: heroic
+name: Heroic Games Launcher
+packages:
+  winget: HeroicGamesLauncher.HeroicGamesLauncher
+  brew_cask: heroic
+  flatpak: com.heroicgameslauncher.hgl

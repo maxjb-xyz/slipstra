@@ -1,0 +1,6 @@
+id: joplin
+name: Joplin
+packages:
+  winget: Joplin.Joplin
+  brew_cask: joplin
+  flatpak: net.cozic.joplin_desktop

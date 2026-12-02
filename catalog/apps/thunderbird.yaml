@@ -1,0 +1,7 @@
+id: thunderbird
+name: Thunderbird
+aliases: ["Mozilla Thunderbird"]
+packages:
+  winget: Mozilla.Thunderbird
+  brew_cask: thunderbird
+  flatpak: org.mozilla.Thunderbird

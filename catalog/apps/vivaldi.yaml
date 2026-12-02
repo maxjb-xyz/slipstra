@@ -1,0 +1,6 @@
+id: vivaldi
+name: Vivaldi
+packages:
+  winget: Vivaldi.Vivaldi
+  brew_cask: vivaldi
+  flatpak: com.vivaldi.Vivaldi

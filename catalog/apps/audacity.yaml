@@ -1,0 +1,6 @@
+id: audacity
+name: Audacity
+packages:
+  winget: Audacity.Audacity
+  brew_cask: audacity
+  flatpak: org.audacityteam.Audacity

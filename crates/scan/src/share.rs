@@ -2,9 +2,14 @@
 //!
 //! Only things another computer can actually apply become candidates:
 //!
-//! - apps that match the catalog and have a package Slipstra can install on this OS, scoped
-//!   to this OS (`app:<catalog id>`);
+//! - apps that match the catalog and have a package Slipstra can install on this OS,
+//!   everywhere unless no other OS can have them (`app:<catalog id>`). Another OS installs the same app, or the catalog's
+//!   alternative where the app doesn't run (CotEditor on a Mac for Notepad++);
+//! - settings files of those apps that the catalog knows, everywhere unless only this OS
+//!   has them (`app_config:<app>:<file>`), e.g. VS Code's `settings.json`;
 //! - light or dark mode, everywhere (`look:dark-mode`);
+//! - OS settings that mean the same everywhere, like showing file extensions
+//!   (`setting:<id>`, see [`crate::settings`]);
 //! - Chrome extensions from the Web Store, everywhere (`extension:chrome:<id>`);
 //! - dotfiles found by the dev scan (`dev:<path>`): shell startup files per OS, the rest
 //!   everywhere. Files that usually hold secrets (`.npmrc`) and folders aren't offered;
@@ -41,13 +46,18 @@ pub struct Candidate {
     pub synced: bool,
 }
 
-/// Whether Slipstra can install `app` on `os` without admin rights.
-pub fn installable_on(app: &CatalogApp, os: Os) -> bool {
-    let p = &app.packages;
-    match os {
-        Os::Windows => p.winget.is_some(),
-        Os::Macos => p.brew_cask.is_some() || p.brew.is_some(),
-        Os::Linux => p.flatpak.is_some(),
+const OSES: [Os; 3] = [Os::Windows, Os::Macos, Os::Linux];
+
+/// Everywhere when another OS can install the app or its alternative; otherwise just this
+/// OS, so other computers don't list a step that can never happen.
+fn app_scope(app: &CatalogApp, os: Os) -> Scope {
+    let elsewhere = OSES
+        .iter()
+        .any(|o| *o != os && (app.installable_on(*o) || app.alternatives.get(*o).is_some()));
+    if elsewhere {
+        Scope::Everywhere
+    } else {
+        Scope::Os { os }
     }
 }
 
@@ -75,11 +85,13 @@ fn item(id: String, category: Category, scope: Scope, value: Value) -> Item {
 /// Everything from `report` that can be synced, grouped and sorted for display.
 pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -> Vec<Candidate> {
     let mut apps: BTreeMap<String, Candidate> = BTreeMap::new();
+    let mut found_apps: BTreeMap<&str, &CatalogApp> = BTreeMap::new();
     for found in &report.apps {
         let Some(app) = slipstra_catalog::find_by_name(catalog, &found.name) else {
             continue;
         };
-        if !installable_on(app, report.os) || apps.contains_key(&app.id) {
+        found_apps.insert(&app.id, app);
+        if !app.installable_on(report.os) || apps.contains_key(&app.id) {
             continue;
         }
         apps.insert(
@@ -88,7 +100,7 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
                 item: item(
                     format!("app:{}", app.id),
                     Category::App,
-                    Scope::Os { os: report.os },
+                    app_scope(app, report.os),
                     json!({}),
                 ),
                 label: app.name.clone(),
@@ -144,13 +156,96 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
             synced: false,
         });
     }
+    let home = home_dir();
+    let found: Vec<&CatalogApp> = found_apps.into_values().collect();
+    let configs = home
+        .as_deref()
+        .map(|h| app_configs(h, report.os, &found))
+        .unwrap_or_default();
+    out.extend(settings(report));
     out.extend(apps);
+    out.extend(configs.iter().cloned());
     out.extend(extensions);
     out.extend(games(report));
     out.extend(bookmarks(report, crate::browsers::chromium_dir));
     out.extend(fonts(report));
-    if let Some(home) = home_dir() {
-        out.extend(dotfiles(&home, &report.dev.dotfiles, report.os));
+    if let Some(home) = home {
+        // A dotfile an app's settings already cover (`.wezterm.lua`) is offered once.
+        let covered: Vec<&Value> = configs.iter().map(|c| &c.item.value["localPath"]).collect();
+        out.extend(
+            dotfiles(&home, &report.dev.dotfiles, report.os)
+                .into_iter()
+                .filter(|d| {
+                    let rel = d.item.id.trim_start_matches("dev:");
+                    let local = Value::String(home.join(rel).to_string_lossy().into_owned());
+                    !covered.contains(&&local)
+                }),
+        );
+    }
+    out
+}
+
+/// OS settings, like showing file extensions, everywhere (`setting:<id>`).
+pub fn settings(report: &ScanReport) -> Vec<Candidate> {
+    report
+        .settings
+        .iter()
+        .filter_map(|s| {
+            let setting = crate::settings::SETTINGS.iter().find(|x| x.id == s.id)?;
+            Some(Candidate {
+                item: item(
+                    setting.item_id(),
+                    Category::Setting,
+                    Scope::Everywhere,
+                    json!({ "on": s.on }),
+                ),
+                label: setting.label.into(),
+                group: "Settings".into(),
+                detail: Some(if s.on { "On" } else { "Off" }.into()),
+                synced: false,
+            })
+        })
+        .collect()
+}
+
+/// Settings files of `apps` that exist here and that the catalog knows how to carry to
+/// another OS.
+pub fn app_configs(home: &std::path::Path, os: Os, apps: &[&CatalogApp]) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    for app in apps {
+        for config in &app.configs {
+            let Some(paths) = config.paths.get(os) else {
+                continue;
+            };
+            let Some(path) = paths.all().into_iter().map(|rel| home.join(rel)).find(|p| {
+                std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= MAX_DOTFILE)
+            }) else {
+                continue;
+            };
+            let only_here = OSES
+                .iter()
+                .all(|o| *o == os || config.paths.get(*o).is_none());
+            out.push(Candidate {
+                item: item(
+                    format!("app_config:{}:{}", app.id, config.file),
+                    Category::AppConfig,
+                    if only_here {
+                        Scope::Os { os }
+                    } else {
+                        Scope::Everywhere
+                    },
+                    json!({
+                        "app": app.id,
+                        "file": config.file,
+                        "localPath": path.to_string_lossy(),
+                    }),
+                ),
+                label: format!("{} {}", app.name, config.file),
+                group: "App settings".into(),
+                detail: None,
+                synced: false,
+            });
+        }
     }
     out
 }
@@ -392,6 +487,7 @@ mod tests {
             ],
             steam: None,
             fonts: vec![],
+            settings: vec![],
             look: Look {
                 dark_mode: Some(true),
                 wallpaper: None,
@@ -416,7 +512,7 @@ mod tests {
         );
         assert_eq!(got[0].item.value["dark"], true);
         assert_eq!(got[0].item.scope, Scope::Everywhere);
-        assert_eq!(got[2].item.scope, Scope::Os { os: Os::Windows });
+        assert_eq!(got[2].item.scope, Scope::Everywhere);
         assert_eq!(got[3].item.category, Category::Extension);
     }
 
@@ -460,6 +556,26 @@ mod tests {
         assert_eq!(got[0].item.value["content"], "[user]\n");
         assert_eq!(got[1].item.scope, Scope::Os { os: Os::Macos });
         assert_eq!(got[2].item.value["contentBase64"], "/wA=");
+    }
+
+    #[test]
+    fn offers_app_settings_the_catalog_knows() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let catalog = slipstra_catalog::builtin();
+        let dir = h.join(".var/app/com.visualstudio.code/config/Code/User");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), "{}").unwrap();
+        let got = app_configs(h, Os::Linux, &[&catalog["vscode"]]);
+        assert_eq!(got.len(), 1, "keybindings.json isn't there");
+        assert_eq!(got[0].item.id, "app_config:vscode:settings.json");
+        assert_eq!(got[0].item.category, Category::AppConfig);
+        assert_eq!(got[0].item.value["app"], "vscode");
+        assert_eq!(
+            got[0].item.value["localPath"],
+            dir.join("settings.json").to_string_lossy().as_ref()
+        );
+        assert!(app_configs(h, Os::Macos, &[&catalog["vscode"]]).is_empty());
     }
 
     #[test]

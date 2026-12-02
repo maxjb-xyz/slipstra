@@ -1,0 +1,14 @@
+id: cursor
+name: Cursor
+packages:
+  winget: Anysphere.Cursor
+  brew_cask: cursor
+configs:
+  - file: settings.json
+    windows: AppData/Roaming/Cursor/User/settings.json
+    macos: Library/Application Support/Cursor/User/settings.json
+    linux: .config/Cursor/User/settings.json
+  - file: keybindings.json
+    windows: AppData/Roaming/Cursor/User/keybindings.json
+    macos: Library/Application Support/Cursor/User/keybindings.json
+    linux: .config/Cursor/User/keybindings.json

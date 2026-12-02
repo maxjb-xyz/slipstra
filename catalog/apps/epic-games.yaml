@@ -1,0 +1,7 @@
+id: epic-games
+name: Epic Games Launcher
+packages:
+  winget: EpicGames.EpicGamesLauncher
+  brew_cask: epic-games
+alternatives:
+  linux: heroic

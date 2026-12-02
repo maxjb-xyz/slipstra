@@ -1,0 +1,6 @@
+id: android-studio
+name: Android Studio
+packages:
+  winget: Google.AndroidStudio
+  brew_cask: android-studio
+  flatpak: com.google.AndroidStudio

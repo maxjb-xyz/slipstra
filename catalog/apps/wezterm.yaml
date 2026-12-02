@@ -1,0 +1,11 @@
+id: wezterm
+name: WezTerm
+packages:
+  winget: wez.wezterm
+  brew_cask: wezterm
+  flatpak: org.wezfurlong.wezterm
+configs:
+  - file: .wezterm.lua
+    windows: .wezterm.lua
+    macos: .wezterm.lua
+    linux: .wezterm.lua

@@ -32,6 +32,7 @@ export interface ScanReport {
   steam: { root: string; games: SteamGame[] } | null;
   fonts: Font[];
   look: { darkMode: boolean | null; wallpaper: string | null };
+  settings: { id: string; on: boolean }[];
   dev: {
     shell: string | null;
     dotfiles: string[];
@@ -129,7 +130,16 @@ export interface SyncedItems {
 export interface ShareCandidate {
   item: SyncItem;
   label: string;
-  group: "Apps" | "Games" | "Extensions" | "Bookmarks" | "Fonts" | "Look" | "Dotfiles";
+  group:
+    | "Look"
+    | "Settings"
+    | "Apps"
+    | "App settings"
+    | "Games"
+    | "Extensions"
+    | "Bookmarks"
+    | "Fonts"
+    | "Dotfiles";
   detail?: string;
   synced: boolean;
 }
