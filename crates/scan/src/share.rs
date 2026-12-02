@@ -596,7 +596,9 @@ mod tests {
         assert_eq!(got[0].item.value["app"], "vscode");
         assert_eq!(
             got[0].item.value["localPath"],
-            dir.join("settings.json").to_string_lossy().as_ref()
+            h.join(".var/app/com.visualstudio.code/config/Code/User/settings.json")
+                .to_string_lossy()
+                .as_ref()
         );
         assert!(app_configs(h, Os::Macos, &[&catalog["vscode"]]).is_empty());
     }
