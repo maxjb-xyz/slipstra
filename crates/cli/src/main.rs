@@ -108,6 +108,11 @@ enum Command {
         #[command(subcommand)]
         action: Option<MoveAction>,
     },
+    /// Public setup pages: publish yours, find others in Discover and try one here.
+    Setup {
+        #[command(subcommand)]
+        action: SetupAction,
+    },
     /// Choose what on this computer to sync. With no arguments, lists what can be synced.
     Share {
         /// Item ids or names to start syncing, e.g. `app:vscode` or "uBlock Origin".
@@ -142,6 +147,36 @@ enum MoveAction {
         /// `<item id>=<app id>`, e.g. `app:paint-net=krita`.
         #[arg(long)]
         choose: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SetupAction {
+    /// Publish a public page of your apps, tools, extensions and settings. Without
+    /// `--title`, shows what would be shared and changes nothing.
+    Publish {
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long, default_value = "")]
+        description: String,
+        /// Item ids to leave off the page.
+        #[arg(long)]
+        skip: Vec<String>,
+    },
+    /// Your published setup pages.
+    Mine,
+    /// Take one of your setup pages down.
+    Unpublish { id: String },
+    /// Find setups other people shared, by a word in the title.
+    Discover { query: Option<String> },
+    /// Show what a setup would change here, by its link or id. With `--yes`, bring it over.
+    Try {
+        link: String,
+        /// Item ids to leave out.
+        #[arg(long)]
+        skip: Vec<String>,
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -702,6 +737,7 @@ async fn run() -> anyhow::Result<()> {
             agent(Request::MoveStart { skip, choose }).await?;
             println!("The Move has started. `slipstra move` shows how far it's got.");
         }
+        Command::Setup { action } => setup(action).await?,
         Command::Conflicts { action } => {
             let Response::Conflicts { conflicts } = agent(Request::Conflicts).await? else {
                 bail!("unexpected answer from the agent");
@@ -911,6 +947,115 @@ async fn run() -> anyhow::Result<()> {
             if let Response::Entry { entry } = agent(Request::Undo { entry_id }).await? {
                 print_entry(&entry);
             }
+        }
+    }
+    Ok(())
+}
+
+async fn setups(req: Request) -> anyhow::Result<Value> {
+    let Response::Setups { value } = agent(req).await? else {
+        bail!("unexpected answer from the agent");
+    };
+    Ok(value)
+}
+
+async fn setup(action: SetupAction) -> anyhow::Result<()> {
+    match action {
+        SetupAction::Publish {
+            title: None, skip, ..
+        } => {
+            let v = setups(Request::PublishPreview).await?;
+            let items = v["items"].as_array().cloned().unwrap_or_default();
+            println!("A setup page would show (nothing else leaves this computer):");
+            for i in items
+                .iter()
+                .filter(|i| !skip.iter().any(|s| i["id"] == s.as_str()))
+            {
+                println!("  {}  {}", s(i, "label"), s(i, "id"));
+            }
+            println!("\nPublish with `slipstra setup publish --title \"…\"`, leaving things out with `--skip <id>`.");
+        }
+        SetupAction::Publish {
+            title: Some(title),
+            description,
+            skip,
+        } => {
+            let v = setups(Request::Publish {
+                title,
+                description,
+                skip,
+            })
+            .await?;
+            println!("Published: {}", s(&v, "url"));
+        }
+        SetupAction::Mine => {
+            let v = setups(Request::MySetups).await?;
+            let list = v["setups"].as_array().cloned().unwrap_or_default();
+            if list.is_empty() {
+                println!("You haven't published a setup.");
+            }
+            for x in list {
+                println!(
+                    "{}  {} ({} items)",
+                    s(&x, "id"),
+                    s(&x, "title"),
+                    x["itemCount"]
+                );
+            }
+        }
+        SetupAction::Unpublish { id } => {
+            agent(Request::Unpublish { id }).await?;
+            println!("Taken down.");
+        }
+        SetupAction::Discover { query } => {
+            let v = setups(Request::Discover {
+                query: query.unwrap_or_default(),
+            })
+            .await?;
+            let list = v["setups"].as_array().cloned().unwrap_or_default();
+            if list.is_empty() {
+                println!("No setups found.");
+            }
+            for x in list {
+                println!(
+                    "{}  {} ({} items)",
+                    s(&x, "id"),
+                    s(&x, "title"),
+                    x["itemCount"]
+                );
+                if !s(&x, "description").is_empty() {
+                    println!("              {}", s(&x, "description"));
+                }
+            }
+        }
+        SetupAction::Try { link, skip, yes } => {
+            if yes {
+                setups(Request::TrySetup { link, skip }).await?;
+                println!("Bringing it over. `slipstra timeline` shows each change and `slipstra undo` takes it back.");
+                return Ok(());
+            }
+            let v = setups(Request::Setup { link: link.clone() }).await?;
+            println!("{}", s(&v, "title"));
+            if !s(&v, "description").is_empty() {
+                println!("{}", s(&v, "description"));
+            }
+            let steps = v["steps"].as_array().cloned().unwrap_or_default();
+            if steps.is_empty() {
+                println!("\nYou have all of it already.");
+                return Ok(());
+            }
+            println!("\nTrying it would:");
+            for st in &steps {
+                let left_out = skip.iter().any(|x| st["itemId"] == x.as_str());
+                match st.get("skip").and_then(Value::as_str) {
+                    _ if left_out => {}
+                    Some(why) => {
+                        println!("  -  {}: {why}  {}", s(st, "description"), s(st, "itemId"))
+                    }
+                    None => println!("  +  {}  {}", s(st, "description"), s(st, "itemId")),
+                }
+            }
+            println!("\nGo ahead with `slipstra setup try {link} --yes`, leaving things out with `--skip <id>`.");
         }
     }
     Ok(())

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Clipboard } from "./pages/Clipboard";
 import { Developer } from "./pages/Developer";
 import { Devices } from "./pages/Devices";
+import { Discover } from "./pages/Discover";
 import { Move, useMove } from "./pages/Move";
 import { MySetup } from "./pages/MySetup";
 import { Settings } from "./pages/Settings";
@@ -118,10 +119,18 @@ export function App() {
         {page === "Devices" && <Devices />}
         {page === "Clipboard" && <Clipboard />}
         {page === "Settings" && <Settings />}
+        {page === "Discover" && <Discover />}
         {!needsScan &&
-          !["Home", "Move", "Timeline", "Updates", "Devices", "Clipboard", "Settings"].includes(
-            page,
-          ) && (
+          ![
+            "Home",
+            "Move",
+            "Timeline",
+            "Updates",
+            "Devices",
+            "Clipboard",
+            "Settings",
+            "Discover",
+          ].includes(page) && (
             <section className="panel">
               <p className="muted">Coming with live sync.</p>
             </section>

@@ -286,6 +286,61 @@ async fn move_start(skip: Vec<String>, choose: Vec<(String, String)>) -> Result<
     ask(Request::MoveStart { skip, choose }).await.map(drop)
 }
 
+async fn setups_ask(req: Request) -> Result<serde_json::Value, String> {
+    match ask(req).await? {
+        Response::Setups { value } => Ok(value),
+        Response::Ok => Ok(serde_json::Value::Null),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+/// What a setup page would share: `{ items }`.
+#[tauri::command]
+async fn publish_preview() -> Result<serde_json::Value, String> {
+    setups_ask(Request::PublishPreview).await
+}
+
+/// Publish a setup page; answers `{ id, url }`.
+#[tauri::command]
+async fn publish_setup(
+    title: String,
+    description: String,
+    skip: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    setups_ask(Request::Publish {
+        title,
+        description,
+        skip,
+    })
+    .await
+}
+
+#[tauri::command]
+async fn my_setups() -> Result<serde_json::Value, String> {
+    setups_ask(Request::MySetups).await
+}
+
+#[tauri::command]
+async fn unpublish_setup(id: String) -> Result<serde_json::Value, String> {
+    setups_ask(Request::Unpublish { id }).await
+}
+
+#[tauri::command]
+async fn discover(query: String) -> Result<serde_json::Value, String> {
+    setups_ask(Request::Discover { query }).await
+}
+
+/// A setup with the dry run of trying it here.
+#[tauri::command]
+async fn setup_show(link: String) -> Result<serde_json::Value, String> {
+    setups_ask(Request::Setup { link }).await
+}
+
+#[tauri::command]
+async fn setup_try(link: String, skip: Vec<String>) -> Result<serde_json::Value, String> {
+    setups_ask(Request::TrySetup { link, skip }).await
+}
+
 #[tauri::command]
 async fn agent_status() -> String {
     status_text().await
@@ -343,6 +398,13 @@ pub fn run() {
             app_updates,
             update_app,
             move_start,
+            publish_preview,
+            publish_setup,
+            my_setups,
+            unpublish_setup,
+            discover,
+            setup_show,
+            setup_try,
             update_status,
             check_for_update,
             restart_to_update
