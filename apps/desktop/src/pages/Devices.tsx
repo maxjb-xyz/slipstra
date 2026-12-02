@@ -333,13 +333,14 @@ function WhatToSync() {
     }
   }
 
-  const groups = ["Look", "Apps", "Extensions"] as const;
+  const groups = ["Look", "Apps", "Extensions", "Dotfiles"] as const;
   return (
     <section className="panel">
       <h2>What to sync</h2>
       <p className="muted">
-        Ticked items go to your other computers. Apps go to computers on the same system; look and
-        Chrome extensions go everywhere. Unticking stops syncing and never uninstalls.
+        Ticked items go to your other computers. Apps and shell startup files go to computers on the
+        same system; look, dotfiles and Chrome extensions go everywhere. Unticking stops syncing and
+        never uninstalls.
       </p>
       {candidates.length === 0 && (
         <p className="muted">Nothing on this computer that Slipstra can sync yet.</p>

@@ -182,7 +182,12 @@ fn removal_only_touches_what_slipstra_applied() {
     assert_eq!(first.steps.len(), 1);
     let second = e.apply(&[], &ctx(), "cli").unwrap();
     assert_eq!(second.steps[0].action, Action::Remove);
-    assert!(!f.home.join("a.txt").exists());
+    assert_eq!(
+        second.steps[0].description,
+        "stop syncing a.txt (left as it is)"
+    );
+    // Stopping the sync leaves the file.
+    assert_eq!(std::fs::read_to_string(f.home.join("a.txt")).unwrap(), "1");
     // Only the newest change can be undone, so snapshots never apply out of order.
     assert!(matches!(e.undo(&first.id), Err(ApplyError::NotUndoable(_))));
     e.undo(&second.id).unwrap();
@@ -462,4 +467,53 @@ fn chrome_extension_on_windows_and_linux() {
         .contains("admin"));
     let bad = item("extension:chrome:nope", Category::Extension, json!({}));
     assert!(a.check(&Action::Add, &bad).is_err());
+}
+
+#[test]
+fn chunked_files_wait_for_their_chunks() {
+    use crate::appliers::file::FileApplier;
+    let f = fixture();
+    let chunks = f.data.join("chunks");
+    let e = Engine::new(
+        vec![Box::new(
+            FileApplier::new(Some(f.home.clone())).with_chunks(chunks.clone()),
+        )],
+        Timeline::open(&f.data).unwrap(),
+    );
+    let (a, b) = ("a".repeat(64), "b".repeat(64));
+    let big = item(
+        "dev:big",
+        Category::File,
+        json!({ "path": "~/big.bin", "chunks": [a, b], "bytes": 6 }),
+    );
+    let plan = e.plan(std::slice::from_ref(&big), &ctx()).unwrap();
+    assert_eq!(plan[0].description, "write ~/big.bin (6 bytes)");
+    assert_eq!(
+        plan[0].skip.as_deref(),
+        Some("waiting to download this file")
+    );
+
+    std::fs::create_dir_all(&chunks).unwrap();
+    std::fs::write(chunks.join(&a), b"abc").unwrap();
+    std::fs::write(chunks.join(&b), [0u8, 159, 255]).unwrap();
+    e.apply(std::slice::from_ref(&big), &ctx(), "test").unwrap();
+    assert_eq!(
+        std::fs::read(f.home.join("big.bin")).unwrap(),
+        [b'a', b'b', b'c', 0, 159, 255]
+    );
+
+    // A chunk that doesn't add up is refused, and bad ids never touch the disk.
+    let mut wrong = big.clone();
+    wrong.value.insert("bytes".into(), 7.into());
+    assert!(e.plan(&[wrong], &ctx()).unwrap()[0].skip.is_some());
+    let bad = item(
+        "dev:bad",
+        Category::File,
+        json!({ "path": "~/x", "chunks": ["../../etc/passwd"], "bytes": 1 }),
+    );
+    assert!(e.plan(&[bad], &ctx()).unwrap()[0]
+        .skip
+        .as_deref()
+        .unwrap()
+        .contains("bad chunk id"));
 }

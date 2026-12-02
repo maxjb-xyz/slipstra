@@ -334,6 +334,11 @@ pub fn verb(action: &Action) -> &'static str {
     }
 }
 
+/// Where downloaded file chunks are kept.
+pub fn chunk_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("blobs").join("file")
+}
+
 /// The engine for this computer: built-in appliers running real commands, the built-in
 /// catalog, and the Timeline in `data_dir`.
 pub fn open_local(data_dir: &std::path::Path) -> Result<(Engine, DeviceContext)> {
@@ -346,6 +351,7 @@ pub fn open_local(data_dir: &std::path::Path) -> Result<(Engine, DeviceContext)>
         os,
         std::sync::Arc::new(shell::System),
         slipstra_catalog::builtin(),
+        chunk_dir(data_dir),
     );
     Ok((Engine::new(appliers, Timeline::open(data_dir)?), ctx))
 }

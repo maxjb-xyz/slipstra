@@ -1,5 +1,5 @@
 /**
- * Encrypted blobs in R2: clipboard images now, synced files later. The agent encrypts each
+ * Encrypted blobs in R2: clipboard images (`clip`) and chunks of synced files (`file`). The agent encrypts each
  * blob with the profile key and names it with a keyed hash, so R2 holds only ciphertext under
  * ids it can't link to content.
  *
@@ -8,7 +8,7 @@
  * 7-day limit.
  */
 
-export const BLOB_KINDS = ["clip"] as const;
+export const BLOB_KINDS = ["clip", "file"] as const;
 export type BlobKind = (typeof BLOB_KINDS)[number];
 
 /** 8 MiB of content plus the encryption overhead. */

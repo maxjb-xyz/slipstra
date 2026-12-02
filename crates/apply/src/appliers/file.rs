@@ -1,8 +1,14 @@
-//! Text files in the user's home folder: dotfiles, app configs, small files.
+//! Files in the user's home folder: dotfiles, app configs, small files.
 //!
-//! Item value: `{ "path": "~/.gitconfig", "content": "..." }`. Paths must stay inside the home
-//! folder. The previous content is kept in the Timeline, so files over [`MAX_SNAPSHOT`] are
-//! refused rather than changed without a way back.
+//! Item value, for text up to [`INLINE_MAX`]: `{ "path": "~/.gitconfig", "content": "..." }`.
+//! Bigger or binary files keep their content outside the sync log, as encrypted chunks of up
+//! to [`CHUNK_SIZE`] in R2: `{ "path": ..., "chunks": ["<blob id>", ...], "bytes": n }`. The
+//! agent downloads the chunks into a local folder before applying; until then the step is
+//! skipped and stays pending.
+//!
+//! Removing a file from the synced profile leaves it on disk; only undo takes away a file
+//! Slipstra wrote. Paths must stay inside the home folder. The previous content is kept in the Timeline, so
+//! files over [`MAX_SNAPSHOT`] are refused rather than changed without a way back.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -15,14 +21,80 @@ use super::str_field;
 use crate::{failed, verb, Applier, Result};
 
 pub const MAX_SNAPSHOT: u64 = 8 * 1024 * 1024;
+/// Text up to this size stays inside the item; anything bigger goes to R2 in chunks.
+pub const INLINE_MAX: usize = 64 * 1024;
+pub const CHUNK_SIZE: usize = 4 * 1024 * 1024;
+/// The R2 blob kind for file chunks.
+pub const BLOB_KIND: &str = "file";
+
+/// The chunk ids a file item needs, in order.
+pub fn chunk_ids(item: &Item) -> Vec<&str> {
+    item.value
+        .get("chunks")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// Whether `id` is safe to use as a file name for a cached chunk.
+pub fn valid_chunk_id(id: &str) -> bool {
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
 
 pub struct FileApplier {
     home: Option<PathBuf>,
+    /// Where downloaded chunks are kept, named by blob id.
+    chunks: Option<PathBuf>,
 }
 
 impl FileApplier {
     pub fn new(home: Option<PathBuf>) -> Self {
-        Self { home }
+        Self { home, chunks: None }
+    }
+
+    pub fn with_chunks(mut self, dir: PathBuf) -> Self {
+        self.chunks = Some(dir);
+        self
+    }
+
+    /// The file's bytes: inline text, or its chunks from the local folder.
+    pub fn content(&self, item: &Item) -> std::result::Result<Vec<u8>, String> {
+        if let Some(text) = str_field(item, "content") {
+            return Ok(text.as_bytes().to_vec());
+        }
+        let ids = chunk_ids(item);
+        if ids.is_empty() && item.value.get("chunks").is_none() {
+            return Err("file item has no content".into());
+        }
+        let dir = self
+            .chunks
+            .as_ref()
+            .ok_or("no folder for downloaded files")?;
+        let mut out = Vec::new();
+        for id in ids {
+            if !valid_chunk_id(id) {
+                return Err(format!("bad chunk id {id}"));
+            }
+            match std::fs::read(dir.join(id)) {
+                Ok(b) => out.extend_from_slice(&b),
+                Err(_) => return Err("waiting to download this file".into()),
+            }
+        }
+        let want = item.value.get("bytes").and_then(Value::as_u64);
+        if want.is_some_and(|n| n != out.len() as u64) {
+            return Err("the downloaded file is the wrong size".into());
+        }
+        Ok(out)
+    }
+
+    fn size(item: &Item) -> u64 {
+        str_field(item, "content")
+            .map(|c| c.len() as u64)
+            .or_else(|| item.value.get("bytes").and_then(Value::as_u64))
+            .unwrap_or(0)
     }
 
     /// Resolve `~/x` or a relative path against home. Anything that could leave home fails.
@@ -60,15 +132,15 @@ impl Applier for FileApplier {
             item.category,
             Category::File | Category::AppConfig | Category::Dev
         ) && str_field(item, "path").is_some()
-            && str_field(item, "content").is_some()
+            && (str_field(item, "content").is_some() || item.value.get("chunks").is_some())
     }
 
     fn describe(&self, action: &Action, item: &Item) -> String {
         let path = str_field(item, "path").unwrap_or("?");
         match action {
-            Action::Remove => format!("remove {path}"),
+            Action::Remove => format!("stop syncing {path} (left as it is)"),
             _ => {
-                let len = str_field(item, "content").map_or(0, str::len);
+                let len = Self::size(item);
                 format!(
                     "{} {path} ({len} bytes)",
                     if *action == Action::Add {
@@ -81,8 +153,15 @@ impl Applier for FileApplier {
         }
     }
 
-    fn check(&self, _action: &Action, item: &Item) -> std::result::Result<(), String> {
-        self.target(item).map(|_| ()).map_err(|e| e.to_string())
+    fn check(&self, action: &Action, item: &Item) -> std::result::Result<(), String> {
+        self.target(item).map_err(|e| e.to_string())?;
+        if *action == Action::Remove {
+            return Ok(());
+        }
+        if Self::size(item) > MAX_SNAPSHOT {
+            return Err("files over 8 MB don't sync yet".into());
+        }
+        self.content(item).map(drop)
     }
 
     fn capture(&self, item: &Item) -> Result<Value> {
@@ -106,13 +185,13 @@ impl Applier for FileApplier {
     }
 
     fn apply(&self, item: &Item) -> Result<()> {
-        let content =
-            str_field(item, "content").ok_or_else(|| failed("file item has no content"))?;
-        write_atomic(&self.target(item)?, content.as_bytes())
+        let content = self.content(item).map_err(failed)?;
+        write_atomic(&self.target(item)?, &content)
     }
 
-    fn remove(&self, item: &Item) -> Result<()> {
-        remove_if_present(&self.target(item)?)
+    /// Stopping a file's sync leaves the file as it is, like every other kind of item.
+    fn remove(&self, _item: &Item) -> Result<()> {
+        Ok(())
     }
 
     fn restore(&self, item: &Item, before: &Value) -> Result<()> {

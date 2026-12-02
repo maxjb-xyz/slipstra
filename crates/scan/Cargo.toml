@@ -11,6 +11,7 @@ slipstra-core.workspace = true
 slipstra-catalog.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

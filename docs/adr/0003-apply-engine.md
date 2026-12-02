@@ -10,7 +10,7 @@ Every change Slipstra makes to a computer, whether it comes from sync, a Move or
 - **Snapshot before every step.** Each applier captures the state it is about to change, and the snapshot is saved in the Timeline.
 - **All or nothing.** If a step fails, the steps already done are restored in reverse order. Later steps are recorded as not run.
 - **Undo newest first.** Only the newest applied change that hasn't been undone can be undone, so snapshots are never restored out of order.
-- **Only remove what Slipstra applied.** The engine diffs desired items against its own applied state, never against a full scan. A program or file Slipstra didn't put there is never removed.
+- **Only remove what Slipstra applied.** The engine diffs desired items against its own applied state, never against a full scan. A program or file Slipstra didn't put there is never removed. Since PR #9, stopping a file's sync also leaves the file in place, like apps and look; only undo takes away a file Slipstra wrote.
 - **Removing an app or look item stops syncing it.** It doesn't uninstall the app or flip the theme. Undo is the only way an install is reversed, and only when Slipstra did the install.
 - **Refuse what can't be undone.** File changes are limited to the home folder, and files over 8 MiB are refused because the snapshot would be too large.
 
@@ -20,10 +20,10 @@ The Timeline is plain JSON in the agent's data folder (`%LOCALAPPDATA%\Slipstra`
 
 ## Appliers in this release
 
-| Applier | Items                                                          | How                                                                                |
-| ------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| file    | `file:`, `app_config:`, `dev:` items with `path` and `content` | Atomic write in the home folder                                                    |
-| look    | `look:dark-mode`                                               | gsettings (GNOME), System Events (macOS, asks permission once), registry (Windows) |
-| package | `app:<catalog id>`                                             | winget, Homebrew, Flatpak per user. apt and snap wait for the elevated helper.     |
+| Applier | Items                                                                                 | How                                                                                |
+| ------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| file    | `file:`, `app_config:`, `dev:` items with `path` and `content` or `chunks` (ADR 0006) | Atomic write in the home folder                                                    |
+| look    | `look:dark-mode`                                                                      | gsettings (GNOME), System Events (macOS, asks permission once), registry (Windows) |
+| package | `app:<catalog id>`                                                                    | winget, Homebrew, Flatpak per user. apt and snap wait for the elevated helper.     |
 
 More appliers (settings, shortcuts, extensions, Steam, fonts) plug into the same trait in later phases.
