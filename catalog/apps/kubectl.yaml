@@ -4,3 +4,4 @@ commands: [kubectl]
 packages:
   winget: Kubernetes.kubectl
   brew: kubernetes-cli
+  pacman: kubectl

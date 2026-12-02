@@ -992,6 +992,67 @@ fn system_packages_go_through_the_elevated_helper() {
 }
 
 #[test]
+fn arch_gets_flatpak_set_up_then_pacman_then_the_aur() {
+    let helper = Some(PathBuf::from("/opt/slipstra/slipstra-agent"));
+    let shell = Arc::new(FakeShell::default());
+    shell
+        .missing
+        .lock()
+        .unwrap()
+        .extend(["flatpak", "apt-get", "snap", "yay"].map(String::from));
+    let p = Packages::new(Os::Linux, shell.clone(), catalog()).with_helper(helper.clone());
+
+    // Flatpak first: installed once with pacman, then Flathub added for the user.
+    let vscode = item("app:vscode", Category::App, json!({}));
+    assert_eq!(p.check(&Action::Add, &vscode), Ok(()));
+    assert_eq!(
+        p.describe(&Action::Add, &vscode),
+        "install Visual Studio Code with Flatpak (sets up Flatpak first, asks for your password once)"
+    );
+    p.apply(&vscode).unwrap();
+    let calls = shell.calls();
+    let at = |c: &str| calls.iter().position(|x| x == c).unwrap();
+    let setup = at("pkexec /opt/slipstra/slipstra-agent helper setup flatpak flatpak");
+    let remote = at(
+        "flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo",
+    );
+    let install = at("flatpak install --user -y --noninteractive flathub com.visualstudio.code");
+    assert!(setup < remote && remote < install);
+
+    // No Flatpak for Git: pacman, through the helper.
+    let git = item("app:git", Category::App, json!({}));
+    assert_eq!(
+        p.describe(&Action::Add, &git),
+        "install Git with pacman (asks for your password)"
+    );
+    shell.answer("pacman -Q git", false, "");
+    p.apply(&git).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"pkexec /opt/slipstra/slipstra-agent helper install pacman git".into()));
+
+    // Only in the AUR: paru builds it.
+    let op = item("app:1password", Category::App, json!({}));
+    assert_eq!(
+        p.describe(&Action::Add, &op),
+        "install 1Password with the AUR (asks for your password)"
+    );
+    shell.answer("pacman -Q 1password", false, "");
+    p.apply(&op).unwrap();
+    assert!(shell
+        .calls()
+        .contains(&"paru -S --needed --noconfirm --skipreview --sudo pkexec 1password".into()));
+
+    // Without paru or yay, it says what's needed.
+    shell.missing.lock().unwrap().push("paru".into());
+    let p = Packages::new(Os::Linux, shell, catalog()).with_helper(helper);
+    assert_eq!(
+        p.check(&Action::Add, &op),
+        Err("1Password is in the AUR: install paru or yay to get it".into())
+    );
+}
+
+#[test]
 fn an_update_that_wont_open_goes_back_to_the_old_commit() {
     use crate::appliers::update::{item as update, Updates};
     let f = fixture();

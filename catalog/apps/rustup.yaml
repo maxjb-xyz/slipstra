@@ -5,3 +5,4 @@ commands: [rustup]
 packages:
   winget: Rustlang.Rustup
   brew: rustup
+  pacman: rustup

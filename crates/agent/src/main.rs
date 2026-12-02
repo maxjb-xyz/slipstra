@@ -43,9 +43,9 @@ enum Command {
     /// through pkexec; it isn't meant to be run by hand.
     #[command(hide = true)]
     Helper {
-        /// `install` or `remove`.
+        /// `install`, `remove` or `setup`.
         action: String,
-        /// `apt` or `snap`.
+        /// `apt`, `pacman` or `snap`, or `flatpak` for `setup`.
         manager: String,
         /// The catalog app id.
         app: String,

@@ -4,3 +4,4 @@ commands: [starship]
 packages:
   winget: Starship.Starship
   brew: starship
+  pacman: starship
