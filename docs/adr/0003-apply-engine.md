@@ -31,5 +31,6 @@ The Timeline is plain JSON in the agent's data folder (`%LOCALAPPDATA%\Slipstra`
 | steam      | `steam:<app id>`                                                                      | Opens Steam's `steam://install/<id>` dialog; installed games are left alone; never uninstalls                                          |
 | bookmarks  | `bookmarks:chrome`, `edge`, `brave`                                                   | Replaces the main profile's `Bookmarks` file without sync metadata or checksum; waits while the browser is open                        |
 | font       | `font:<file>`                                                                         | Per-user font folder; registered under `HKCU` on Windows, `fc-cache` on Linux                                                          |
+| game-save  | `game_save:<game>` with `chunks` (the save folder packed into one archive)            | Writes each file into the catalog's save folder for this OS and leaves others; waits while the game runs                               |
 
 More appliers (settings, shortcuts, game saves) plug into the same trait in later phases.

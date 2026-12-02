@@ -14,6 +14,8 @@
 //! - dotfiles found by the dev scan (`dev:<path>`): shell startup files per OS, the rest
 //!   everywhere. Files that usually hold secrets (`.npmrc`) and folders aren't offered;
 //! - Steam games, everywhere (`steam:<app id>`), installed through Steam on other computers;
+//! - save folders of games in the game catalog, up to 8 MB, everywhere
+//!   (`game_save:<game>`);
 //! - bookmarks of Chrome, Edge and Brave's main profile, everywhere (`bookmarks:<browser>`);
 //! - fonts the person installed, everywhere (`font:<file>`).
 //!
@@ -156,7 +158,7 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
             synced: false,
         });
     }
-    let home = home_dir();
+    let home = crate::home();
     let found: Vec<&CatalogApp> = found_apps.into_values().collect();
     let configs = home
         .as_deref()
@@ -167,6 +169,7 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
     out.extend(configs.iter().cloned());
     out.extend(extensions);
     out.extend(games(report));
+    out.extend(saves(report));
     out.extend(bookmarks(report, crate::browsers::chromium_dir));
     out.extend(fonts(report));
     if let Some(home) = home {
@@ -184,6 +187,29 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
     }
     out
 }
+
+/// Game saves, everywhere (`game_save:<game>`). Folders over 8 MB don't sync yet.
+pub fn saves(report: &ScanReport) -> Vec<Candidate> {
+    report
+        .saves
+        .iter()
+        .filter(|s| s.size_bytes <= MAX_SAVES)
+        .map(|s| Candidate {
+            item: item(
+                format!("game_save:{}", s.game),
+                Category::GameSave,
+                Scope::Everywhere,
+                json!({ "game": s.game, "localDir": s.path }),
+            ),
+            label: format!("{} saves", s.name),
+            group: "Game saves".into(),
+            detail: Some(format_size(s.size_bytes)),
+            synced: false,
+        })
+        .collect()
+}
+
+const MAX_SAVES: u64 = 8 * 1024 * 1024;
 
 /// OS settings, like showing file extensions, everywhere (`setting:<id>`).
 pub fn settings(report: &ScanReport) -> Vec<Candidate> {
@@ -278,8 +304,10 @@ pub fn format_size(bytes: u64) -> String {
     let gb = bytes as f64 / 1e9;
     if gb >= 1.0 {
         format!("{gb:.1} GB")
-    } else {
+    } else if bytes >= 1_000_000 {
         format!("{} MB", (bytes as f64 / 1e6).ceil() as u64)
+    } else {
+        format!("{} KB", (bytes as f64 / 1e3).ceil().max(1.0) as u64)
     }
 }
 
@@ -347,12 +375,6 @@ pub fn fonts(report: &ScanReport) -> Vec<Candidate> {
             synced: false,
         })
         .collect()
-}
-
-fn home_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .filter(|h| !h.is_empty())
-        .map(std::path::PathBuf::from)
 }
 
 /// Offered up to this size; the agent moves anything over 64 KB to R2 when it's shared.
@@ -488,6 +510,7 @@ mod tests {
             steam: None,
             fonts: vec![],
             settings: vec![],
+            saves: vec![],
             look: Look {
                 dark_mode: Some(true),
                 wallpaper: None,

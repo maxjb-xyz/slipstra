@@ -1,0 +1,6 @@
+id: undertale
+name: Undertale
+saves:
+  windows: AppData/Local/UNDERTALE
+  macos: Library/Application Support/com.tobyfox.undertale
+  linux: .config/UNDERTALE

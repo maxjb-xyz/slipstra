@@ -118,6 +118,7 @@ function Summary({ report, onOpen }: { report: ScanReport; onOpen: () => void })
     ["Browser profiles", report.browsers.length],
     ["Extensions", extensions],
     ["Steam games", report.steam?.games.length ?? 0],
+    ["Game saves", report.saves.length],
     ["Fonts", report.fonts.length],
     ["Settings", report.settings.length],
     ["Dotfiles", report.dev.dotfiles.length],

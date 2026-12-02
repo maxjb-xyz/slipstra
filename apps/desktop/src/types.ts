@@ -33,6 +33,7 @@ export interface ScanReport {
   fonts: Font[];
   look: { darkMode: boolean | null; wallpaper: string | null };
   settings: { id: string; on: boolean }[];
+  saves: { game: string; name: string; path: string; files: number; sizeBytes: number }[];
   dev: {
     shell: string | null;
     dotfiles: string[];
@@ -136,6 +137,7 @@ export interface ShareCandidate {
     | "Apps"
     | "App settings"
     | "Games"
+    | "Game saves"
     | "Extensions"
     | "Bookmarks"
     | "Fonts"

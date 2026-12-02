@@ -1,0 +1,10 @@
+id: hollow-knight
+name: Hollow Knight
+saves:
+  windows: AppData/LocalLow/Team Cherry/Hollow Knight
+  macos: Library/Application Support/unity.Team Cherry.Hollow Knight
+  linux: .config/unity3d/Team Cherry/Hollow Knight
+process:
+  windows: hollow_knight.exe
+  macos: Hollow Knight
+  linux: hollow_knight.x86_64

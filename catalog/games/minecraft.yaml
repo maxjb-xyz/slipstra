@@ -1,0 +1,6 @@
+id: minecraft
+name: Minecraft (Java Edition worlds)
+saves:
+  windows: AppData/Roaming/.minecraft/saves
+  macos: Library/Application Support/minecraft/saves
+  linux: .minecraft/saves

@@ -1,0 +1,6 @@
+id: rimworld
+name: RimWorld
+saves:
+  windows: AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios/Saves
+  macos: Library/Application Support/RimWorld/Saves
+  linux: .config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Saves

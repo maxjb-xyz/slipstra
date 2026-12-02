@@ -34,3 +34,20 @@ configs: # settings files that mean the same on every OS
       - .config/Code/User/settings.json
       - .var/app/com.visualstudio.code/config/Code/User/settings.json
 ```
+
+## Game saves
+
+`games/` lists games whose saves Slipstra can carry between computers, for saves no cloud keeps:
+
+```yaml
+id: stardew-valley
+name: Stardew Valley
+saves: # the save folder on each OS, relative to home; a list tries each in turn
+  windows: AppData/Roaming/StardewValley/Saves
+  macos: .config/StardewValley/Saves
+  linux: .config/StardewValley/Saves
+process: # optional: saves aren't replaced while this is running
+  windows: Stardew Valley.exe
+  macos: Stardew Valley
+  linux: StardewValley
+```

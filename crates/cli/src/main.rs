@@ -248,8 +248,18 @@ fn describe(item: &Value) -> String {
     if let Some(dark) = v.get("dark").and_then(Value::as_bool) {
         return if dark { "dark mode" } else { "light mode" }.into();
     }
-    if let Some(on) = v.get("enabled").and_then(Value::as_bool) {
+    if let Some(on) = v
+        .get("enabled")
+        .or_else(|| v.get("on"))
+        .and_then(Value::as_bool)
+    {
         return if on { "on" } else { "off" }.into();
+    }
+    if v.get("game").is_some() {
+        return match v.get("bytes").and_then(Value::as_u64) {
+            Some(b) => format!("saves ({b} bytes)"),
+            None => "saves".into(),
+        };
     }
     if let Some(path) = v.get("path").and_then(Value::as_str) {
         if let Some(text) = v.get("content").and_then(Value::as_str) {

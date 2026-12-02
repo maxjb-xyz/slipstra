@@ -5,6 +5,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+pub mod games;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Packages {
@@ -40,7 +42,7 @@ impl<T> PerOs<T> {
         }
     }
 
-    fn values(&self) -> impl Iterator<Item = &T> {
+    pub fn values(&self) -> impl Iterator<Item = &T> {
         [&self.windows, &self.macos, &self.linux]
             .into_iter()
             .flatten()
@@ -106,7 +108,7 @@ impl CatalogApp {
 }
 
 /// A relative path inside the home folder, with no way out of it.
-fn plain_relative(path: &str) -> bool {
+pub fn plain_relative(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
         && !path.starts_with('~')

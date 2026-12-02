@@ -4,6 +4,7 @@
 mod clipboard;
 mod deploy;
 mod files;
+mod saves;
 mod service;
 mod sync;
 
@@ -81,6 +82,7 @@ async fn run() -> anyhow::Result<()> {
         draining: std::sync::atomic::AtomicBool::new(false),
     });
     clipboard::spawn(state.clone());
+    saves::spawn(state.clone());
     // Start sync when signed in, and keep checking: a computer waiting for approval picks
     // up its key and starts syncing on its own.
     tokio::spawn({
@@ -369,32 +371,7 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
                 i.value.clear();
                 i.children = None;
             }
-            let items = match files::externalize(&state, items).await {
-                Ok(i) => i,
-                Err(e) => return error(e),
-            };
-            let guard = state.sync.lock().await;
-            let Some(rt) = guard.as_ref() else {
-                return error("sign in and approve this computer to sync");
-            };
-            let all = {
-                let mut r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
-                let refs: Vec<_> = items
-                    .iter()
-                    .map(|i| (i.id.clone(), i.scope.clone()))
-                    .collect();
-                r.edit(items);
-                // The person picked what these should be, so any conflict on them is settled.
-                r.settle(&refs);
-                if let Err(e) = r.save() {
-                    return error(e);
-                }
-                r.items().to_vec()
-            };
-            rt.wake.notify_one();
-            drop(guard);
-            sync::apply(state.clone(), all, "desktop").await;
-            Response::Ok
+            ok(sync::edit(&state, items).await)
         }
         Request::Share => {
             let report = match tokio::task::spawn_blocking(slipstra_scan::scan).await {

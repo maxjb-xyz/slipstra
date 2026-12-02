@@ -347,6 +347,7 @@ function WhatToSync() {
     "Apps",
     "App settings",
     "Games",
+    "Game saves",
     "Extensions",
     "Bookmarks",
     "Fonts",
@@ -358,8 +359,9 @@ function WhatToSync() {
       <p className="muted">
         Ticked items go to your other computers, even ones on a different system: an app that
         doesn't run there is swapped for its closest match, like CotEditor on a Mac for Notepad++.
-        Shell startup files stay on the same system. Games are installed through Steam, and
-        bookmarks wait until that browser is closed. Unticking stops syncing and never uninstalls.
+        Shell startup files stay on the same system. Games are installed through Steam. Game saves
+        follow you as you play, and wait while the game is open, as bookmarks wait for the browser.
+        Unticking stops syncing and never uninstalls.
       </p>
       {candidates.length === 0 && (
         <p className="muted">Nothing on this computer that Slipstra can sync yet.</p>
@@ -415,6 +417,7 @@ function itemName(item: SyncItem): string {
   const name = item.value.name;
   if (typeof name === "string") return name;
   if (item.id.startsWith("app_config:")) return `${item.value.app} ${item.value.file}`;
+  if (item.id.startsWith("game_save:")) return `${item.value.game} saves`;
   if (item.id.startsWith("setting:")) {
     const words = item.id.slice("setting:".length).replace(/-/g, " ");
     return `${words[0]?.toUpperCase()}${words.slice(1)}`;
@@ -437,6 +440,9 @@ function describe(item: SyncItem | null): string {
   if (typeof v.dark === "boolean") return v.dark ? "Dark mode" : "Light mode";
   if (typeof v.enabled === "boolean") return v.enabled ? "On" : "Off";
   if (typeof v.on === "boolean") return v.on ? "On" : "Off";
+  if (typeof v.game === "string") {
+    return typeof v.bytes === "number" ? `Saves (${v.bytes.toLocaleString()} bytes)` : "Saves";
+  }
   if (typeof v.path === "string") {
     if (typeof v.content === "string") {
       const flat = v.content.split(/\s+/).filter(Boolean).join(" ");

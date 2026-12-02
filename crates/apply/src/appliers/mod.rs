@@ -5,6 +5,7 @@ pub mod bookmarks;
 pub mod extension;
 pub mod file;
 pub mod font;
+pub mod game_save;
 pub mod look;
 pub mod package;
 pub mod settings;
@@ -32,6 +33,13 @@ pub fn builtin(
         Box::new(files()),
         Box::new(font::Fonts::new(os, shell.clone(), files())),
         Box::new(bookmarks::Bookmarks::new(os, shell.clone(), files())),
+        Box::new(game_save::GameSaves::new(
+            os,
+            shell.clone(),
+            slipstra_catalog::games::builtin(),
+            crate::paths::home(),
+            files(),
+        )),
         Box::new(steam::SteamGames::new(
             os,
             shell.clone(),

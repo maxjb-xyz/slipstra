@@ -1,0 +1,10 @@
+id: factorio
+name: Factorio
+saves:
+  windows: AppData/Roaming/Factorio/saves
+  macos: Library/Application Support/factorio/saves
+  linux: .factorio/saves
+process:
+  windows: factorio.exe
+  macos: factorio
+  linux: factorio

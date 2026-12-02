@@ -811,3 +811,56 @@ fn settings_carry_across_oses_and_undo() {
         .unwrap_err()
         .contains("no match on this OS"));
 }
+
+#[test]
+fn game_saves_merge_into_the_folder_wait_for_the_game_and_undo() {
+    use crate::appliers::game_save::{pack, GameSaves};
+    let f = fixture();
+    // The save as another computer packed it.
+    let src = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(src.path().join("Farm_1")).unwrap();
+    std::fs::write(src.path().join("Farm_1/Farm_1"), b"year 3").unwrap();
+    std::fs::write(src.path().join("SaveGameInfo"), b"new").unwrap();
+    let archive = pack(src.path()).unwrap();
+    let chunks = f.data.join("chunks");
+    let id = "d".repeat(64);
+    std::fs::create_dir_all(&chunks).unwrap();
+    std::fs::write(chunks.join(&id), &archive).unwrap();
+    let save = item(
+        "game_save:stardew-valley",
+        Category::GameSave,
+        json!({ "game": "stardew-valley", "chunks": [id], "bytes": archive.len() }),
+    );
+    // Here: an older SaveGameInfo and a farm only this computer has.
+    let dir = f.home.join(".config/StardewValley/Saves");
+    std::fs::create_dir_all(dir.join("Farm_2")).unwrap();
+    std::fs::write(dir.join("SaveGameInfo"), b"old").unwrap();
+    std::fs::write(dir.join("Farm_2/Farm_2"), b"mine").unwrap();
+
+    let shell = Arc::new(FakeShell::default());
+    shell.answer("pgrep -x StardewValley", true, "123\n");
+    let saves = || {
+        GameSaves::new(
+            Os::Linux,
+            shell.clone(),
+            slipstra_catalog::games::builtin(),
+            Some(f.home.clone()),
+            FileApplier::new(Some(f.home.clone())).with_chunks(chunks.clone()),
+        )
+    };
+    assert_eq!(
+        saves().check(&Action::Add, &save),
+        Err("waiting until Stardew Valley is closed".into())
+    );
+    shell.answer("pgrep -x StardewValley", false, "");
+    let e = Engine::new(vec![Box::new(saves())], Timeline::open(&f.data).unwrap());
+    let entry = e.apply(&[save], &ctx(), "test").unwrap();
+    assert_eq!(std::fs::read(dir.join("Farm_1/Farm_1")).unwrap(), b"year 3");
+    assert_eq!(std::fs::read(dir.join("SaveGameInfo")).unwrap(), b"new");
+    assert_eq!(std::fs::read(dir.join("Farm_2/Farm_2")).unwrap(), b"mine");
+
+    e.undo(&entry.id).unwrap();
+    assert!(!dir.join("Farm_1").join("Farm_1").exists());
+    assert_eq!(std::fs::read(dir.join("SaveGameInfo")).unwrap(), b"old");
+    assert_eq!(std::fs::read(dir.join("Farm_2/Farm_2")).unwrap(), b"mine");
+}
