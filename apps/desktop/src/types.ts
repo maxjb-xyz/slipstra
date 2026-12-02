@@ -185,3 +185,13 @@ export interface MoveOverview {
   }[];
   choices: { id: string; name: string }[];
 }
+
+/** An app update (crates/apply/src/appliers/update.rs AppUpdate). */
+export interface AppUpdate {
+  app: string;
+  name: string;
+  manager: string;
+  current: string | null;
+  latest: string | null;
+  canRollBack: boolean;
+}

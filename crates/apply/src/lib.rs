@@ -293,6 +293,55 @@ impl Engine {
         Ok(entry)
     }
 
+    /// Do one change that isn't part of the synced profile, like updating an app: snapshot,
+    /// apply, and on failure put it back. It's recorded in the Timeline like any other change,
+    /// so it can be undone, but it leaves the applied state alone.
+    pub fn run_once(&self, item: &Item, source: &str) -> Result<Entry> {
+        let applied_before = self.timeline.applied()?;
+        let planned = self.plan_step(&Action::Update, item);
+        if let Some(reason) = planned.skip {
+            return Err(failed(reason));
+        }
+        let applier = self
+            .applier_for(item)
+            .ok_or_else(|| failed("Slipstra can't do this here"))?;
+        let mut record = StepRecord {
+            item: item.clone(),
+            action: Action::Update,
+            description: planned.description,
+            applier: Some(applier.name().to_string()),
+            before: Value::Null,
+            outcome: Outcome::Done,
+        };
+        record.before = applier.capture(item)?;
+        let kind = match applier.apply(item) {
+            Ok(()) => EntryKind::Applied,
+            Err(e) => {
+                let mut error = e.to_string();
+                record.outcome = match applier.restore(item, &record.before) {
+                    Ok(()) => Outcome::Restored,
+                    Err(r) => {
+                        error = format!("{error} (and putting it back failed: {r})");
+                        Outcome::RestoreFailed {
+                            error: r.to_string(),
+                        }
+                    }
+                };
+                EntryKind::RolledBack { error }
+            }
+        };
+        let entry = Entry::new(
+            self.timeline.next_at()?,
+            kind,
+            source,
+            vec![record],
+            applied_before.clone(),
+            None,
+        );
+        self.timeline.record(&entry, applied_before)?;
+        Ok(entry)
+    }
+
     /// Restore every `Done` step in reverse order, marking each as restored.
     fn restore_all(&self, records: &mut [StepRecord]) -> Vec<String> {
         let mut problems = Vec::new();

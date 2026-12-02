@@ -14,6 +14,7 @@ const SOURCE_LABEL: Record<string, string> = {
   desktop: "from this app",
   sync: "from sync",
   move: "moving to this computer",
+  update: "updating an app",
   undo: "",
 };
 

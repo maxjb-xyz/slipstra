@@ -99,6 +99,13 @@ pub enum Request {
     Shutdown,
     /// Changes two computers made at once, newest first.
     Conflicts,
+    /// App updates the package managers offer for catalog apps installed here.
+    Updates,
+    /// Update one app safely: snapshot its version, update, check it opens, and put it back
+    /// if it doesn't. Answers with the Timeline entry.
+    UpdateApp {
+        app: String,
+    },
     /// The Move of a new computer: whether it's waiting for review, the dry run, progress.
     Move,
     /// Start the Move: keep `skip` item ids off this computer, and install each chosen
@@ -173,6 +180,10 @@ pub enum Response {
     /// item's `current` version.
     Conflicts {
         conflicts: serde_json::Value,
+    },
+    /// `slipstra_apply::appliers::update::AppUpdate` list.
+    Updates {
+        updates: serde_json::Value,
     },
     /// `{ stage, progress, steps, choices }`, see the agent's `moving` module.
     Move {

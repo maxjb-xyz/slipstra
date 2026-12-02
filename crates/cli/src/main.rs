@@ -97,6 +97,12 @@ enum Command {
         #[command(subcommand)]
         action: Option<ClipAction>,
     },
+    /// App updates for your apps. Each update checks the app still opens and goes back if it
+    /// doesn't.
+    Updates {
+        #[command(subcommand)]
+        action: Option<UpdateAction>,
+    },
     /// Set up a new computer from your others: shows what would come over, then `start`.
     Move {
         #[command(subcommand)]
@@ -112,6 +118,16 @@ enum Command {
         /// Stop syncing these items instead (nothing is uninstalled).
         #[arg(long)]
         stop: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum UpdateAction {
+    /// Update these apps (catalog ids from the list), or every app with `--all`.
+    Install {
+        apps: Vec<String>,
+        #[arg(long)]
+        all: bool,
     },
 }
 
@@ -587,6 +603,57 @@ async fn run() -> anyhow::Result<()> {
             let n = items.len();
             agent(Request::Edit { items }).await?;
             println!("Saved {n} item(s). They're applied here and sent to your other computers.");
+        }
+        Command::Updates { action } => {
+            let Response::Updates { updates } = agent(Request::Updates).await? else {
+                bail!("unexpected answer from the agent");
+            };
+            let updates = updates.as_array().cloned().unwrap_or_default();
+            match action {
+                None => {
+                    if updates.is_empty() {
+                        println!("Your apps are up to date.");
+                    }
+                    for u in &updates {
+                        let back = if u["canRollBack"] == true {
+                            ""
+                        } else {
+                            "  (can't go back)"
+                        };
+                        println!(
+                            "  {}  {} -> {}  {}{back}",
+                            s(u, "name"),
+                            u["current"].as_str().unwrap_or("?"),
+                            u["latest"].as_str().unwrap_or("?"),
+                            s(u, "app")
+                        );
+                    }
+                    if !updates.is_empty() {
+                        println!("\nUpdate with `slipstra updates install <app>` or `--all`.");
+                    }
+                }
+                Some(UpdateAction::Install { apps, all }) => {
+                    let apps: Vec<String> = if all {
+                        updates.iter().map(|u| s(u, "app").to_string()).collect()
+                    } else {
+                        apps
+                    };
+                    for app in apps {
+                        let Response::Entry { entry } =
+                            agent(Request::UpdateApp { app: app.clone() }).await?
+                        else {
+                            bail!("unexpected answer from the agent");
+                        };
+                        match entry["kind"].as_str() {
+                            Some("applied") => println!("{app}: updated"),
+                            _ => println!(
+                                "{app}: put back to the version it had ({})",
+                                s(&entry, "error")
+                            ),
+                        }
+                    }
+                }
+            }
         }
         Command::Move { action: None } => {
             let Response::Move { overview } = agent(Request::Move).await? else {

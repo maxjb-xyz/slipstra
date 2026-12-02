@@ -394,6 +394,33 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             }
             ok(sync::edit(&state, items).await)
         }
+        Request::Updates => {
+            let os = state.ctx.os;
+            match tokio::task::spawn_blocking(move || {
+                slipstra_apply::appliers::update::Updates::new(
+                    os,
+                    Arc::new(slipstra_apply::shell::System),
+                    slipstra_catalog::builtin(),
+                )
+                .available()
+            })
+            .await
+            {
+                Ok(list) => Response::Updates {
+                    updates: to_value(&list),
+                },
+                Err(e) => error(e),
+            }
+        }
+        Request::UpdateApp { app } => {
+            with_engine(state.clone(), move |e, _| {
+                let entry = e.run_once(&slipstra_apply::appliers::update::item(&app), "update")?;
+                Ok(Response::Entry {
+                    entry: to_value(&entry),
+                })
+            })
+            .await
+        }
         Request::Move => match moving::overview(&state).await {
             Ok(v) => Response::Move { overview: v },
             Err(e) => error(e),

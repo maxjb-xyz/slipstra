@@ -7,6 +7,7 @@ import { Move, useMove } from "./pages/Move";
 import { MySetup } from "./pages/MySetup";
 import { Settings } from "./pages/Settings";
 import { Timeline } from "./pages/Timeline";
+import { Updates } from "./pages/Updates";
 import type { ScanReport } from "./types";
 
 const NAV = [
@@ -113,11 +114,14 @@ export function App() {
         )}
         {page === "Developer" && report && <Developer report={report} />}
         {page === "Timeline" && <Timeline />}
+        {page === "Updates" && <Updates />}
         {page === "Devices" && <Devices />}
         {page === "Clipboard" && <Clipboard />}
         {page === "Settings" && <Settings />}
         {!needsScan &&
-          !["Home", "Move", "Timeline", "Devices", "Clipboard", "Settings"].includes(page) && (
+          !["Home", "Move", "Timeline", "Updates", "Devices", "Clipboard", "Settings"].includes(
+            page,
+          ) && (
             <section className="panel">
               <p className="muted">Coming with live sync.</p>
             </section>

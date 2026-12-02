@@ -10,6 +10,7 @@ pub mod look;
 pub mod package;
 pub mod settings;
 pub mod steam;
+pub mod update;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -45,6 +46,7 @@ pub fn builtin(
             shell.clone(),
             slipstra_scan::steam::candidate_roots(),
         )),
+        Box::new(update::Updates::new(os, shell.clone(), catalog.clone())),
         Box::new(look::DarkMode::new(os, shell.clone())),
         Box::new(settings::Settings::new(os, shell.clone())),
         Box::new(extension::ChromeExtensions::new(

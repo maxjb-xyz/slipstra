@@ -252,6 +252,24 @@ async fn resolve_conflict(id: String, use_other: bool) -> Result<(), String> {
         .map(drop)
 }
 
+/// App updates offered for catalog apps installed here.
+#[tauri::command]
+async fn app_updates() -> Result<serde_json::Value, String> {
+    match ask(Request::Updates).await? {
+        Response::Updates { updates } => Ok(updates),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+/// Update one app safely; answers with its Timeline entry.
+#[tauri::command]
+async fn update_app(app: String) -> Result<serde_json::Value, String> {
+    match ask(Request::UpdateApp { app }).await? {
+        Response::Entry { entry } => Ok(entry),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
 /// The Move of a new computer: `{ stage, progress, steps, choices }`.
 #[tauri::command]
 async fn move_overview() -> Result<serde_json::Value, String> {
@@ -322,6 +340,8 @@ pub fn run() {
             conflicts,
             resolve_conflict,
             move_overview,
+            app_updates,
+            update_app,
             move_start,
             update_status,
             check_for_update,

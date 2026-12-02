@@ -282,6 +282,8 @@ struct FakeShell {
     calls: Mutex<Vec<String>>,
     answers: Mutex<BTreeMap<String, Output>>,
     missing: Mutex<Vec<String>>,
+    /// What `launch` reports; it opens by default.
+    falls_over: Mutex<bool>,
 }
 
 impl FakeShell {
@@ -304,6 +306,19 @@ impl Shell for FakeShell {
     /// Every program is here unless it's listed in `missing`, whatever this computer has.
     fn has(&self, program: &str) -> bool {
         !self.missing.lock().unwrap().iter().any(|m| m == program)
+    }
+
+    fn launch(
+        &self,
+        program: &str,
+        args: &[&str],
+        _wait: std::time::Duration,
+    ) -> std::io::Result<bool> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("launch {program} {}", args.join(" ")));
+        Ok(!*self.falls_over.lock().unwrap())
     }
 
     fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
@@ -943,4 +958,76 @@ fn system_packages_go_through_the_elevated_helper() {
     // Without the helper (a development build), there's no way to install Git here.
     let bare = Packages::new(Os::Linux, shell, catalog());
     assert!(bare.check(&Action::Add, &git).is_err());
+}
+
+#[test]
+fn an_update_that_wont_open_goes_back_to_the_old_commit() {
+    use crate::appliers::update::{item as update, Updates};
+    let f = fixture();
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        "flatpak info --user --show-commit com.visualstudio.code",
+        true,
+        "abc123\n",
+    );
+    *shell.falls_over.lock().unwrap() = true;
+    let e = Engine::new(
+        vec![Box::new(Updates::new(Os::Linux, shell.clone(), catalog()))],
+        Timeline::open(&f.data).unwrap(),
+    );
+    let entry = e.run_once(&update("vscode"), "desktop").unwrap();
+    assert!(
+        matches!(entry.kind, EntryKind::RolledBack { ref error } if error.contains("didn't open"))
+    );
+    let calls = shell.calls();
+    assert!(
+        calls.contains(&"flatpak update --user -y --noninteractive com.visualstudio.code".into())
+    );
+    assert!(calls.contains(&"launch flatpak run com.visualstudio.code".into()));
+    assert!(calls.contains(
+        &"flatpak update --user -y --noninteractive --commit=abc123 com.visualstudio.code".into()
+    ));
+
+    // One that opens stays, and undo takes it back to the old commit too.
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        "flatpak info --user --show-commit com.visualstudio.code",
+        true,
+        "abc123",
+    );
+    let e = Engine::new(
+        vec![Box::new(Updates::new(Os::Linux, shell.clone(), catalog()))],
+        Timeline::open(&f.data).unwrap(),
+    );
+    let entry = e.run_once(&update("vscode"), "desktop").unwrap();
+    assert_eq!(entry.kind, EntryKind::Applied);
+    assert_eq!(
+        entry.steps[0].description,
+        "update Visual Studio Code with Flatpak and check it opens"
+    );
+    e.undo(&entry.id).unwrap();
+    assert!(shell.calls().iter().any(|c| c.contains("--commit=abc123")));
+}
+
+#[test]
+fn lists_updates_for_catalog_apps_only() {
+    use crate::appliers::update::Updates;
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        "flatpak remote-ls --user --updates --columns=application,version",
+        true,
+        "com.visualstudio.code\t1.96.0\norg.example.NotInCatalog\t2.0\n",
+    );
+    shell.answer(
+        "flatpak list --user --app --columns=application,version",
+        true,
+        "com.visualstudio.code\t1.95.0\n",
+    );
+    let u = Updates::new(Os::Linux, shell, catalog());
+    let got = u.available();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].app, "vscode");
+    assert_eq!(got[0].current.as_deref(), Some("1.95.0"));
+    assert_eq!(got[0].latest.as_deref(), Some("1.96.0"));
+    assert!(got[0].can_roll_back);
 }
