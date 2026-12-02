@@ -6,6 +6,10 @@
 //! helper install apt <catalog id>`, which shows the system's password prompt and only
 //! installs packages the catalog lists.
 //!
+//! On Windows, winget comes with App Installer. A new Windows account can be missing it
+//! until the Store gets round to registering it, so the agent registers it itself
+//! (`Add-AppxPackage -RegisterByFamilyName`), which needs no admin rights.
+//!
 //! Removing an app from a profile never uninstalls it; it only stops syncing it. An app is
 //! uninstalled only when undo reverses the install that Slipstra itself did.
 
@@ -136,7 +140,12 @@ impl Manager {
     }
 }
 
+/// App Installer, which brings winget.
+const APP_INSTALLER: &str = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe";
+
 pub struct Packages {
+    /// Held while a package manager is set up, so two installs don't both set it up.
+    setup: std::sync::Mutex<()>,
     os: Os,
     shell: Arc<dyn Shell>,
     catalog: BTreeMap<String, CatalogApp>,
@@ -147,6 +156,7 @@ pub struct Packages {
 impl Packages {
     pub fn new(os: Os, shell: Arc<dyn Shell>, catalog: BTreeMap<String, CatalogApp>) -> Self {
         Self {
+            setup: std::sync::Mutex::new(()),
             os,
             shell,
             catalog,
@@ -235,8 +245,36 @@ impl Packages {
         self.choose(item).map_err(failed)
     }
 
+    /// Whether Slipstra will set up `m` itself before using it.
+    fn sets_up(&self, m: Manager) -> bool {
+        m == Manager::Winget && self.os == Os::Windows && !self.shell.has("winget")
+    }
+
+    /// Register App Installer, which brings winget, when it isn't registered for this
+    /// account yet.
+    fn ensure(&self, m: Manager) -> Result<()> {
+        let _one = self.setup.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.sets_up(m) {
+            return Ok(());
+        }
+        let script = format!(
+            "Add-AppxPackage -RegisterByFamilyName -MainPackage {APP_INSTALLER} -ErrorAction Stop"
+        );
+        self.shell
+            .run_ok(
+                "powershell",
+                &["-NoProfile", "-NonInteractive", "-Command", &script],
+            )
+            .map_err(|e| failed(format!("couldn't set up winget: {e}")))
+            .map(drop)
+    }
+
     fn installed(&self, m: Manager, pkg: &str) -> Result<bool> {
         let (program, args) = m.query(pkg);
+        // Not installed when the package manager itself isn't here yet.
+        if !self.shell.has(program) {
+            return Ok(false);
+        }
         let out = self
             .shell
             .run(program, &args)
@@ -252,6 +290,9 @@ impl Packages {
 
     /// Run `install` or `remove` for the item's app: directly, or through the helper.
     fn change(&self, item: &Item, m: Manager, pkg: &str, install: bool) -> Result<()> {
+        if install {
+            self.ensure(m)?;
+        }
         let Some(manager) = m.helper_name() else {
             let args = if install {
                 m.install_args(pkg)
@@ -306,7 +347,7 @@ impl Applier for Packages {
             return Ok(());
         }
         let (m, _) = self.choose(item)?;
-        if !self.shell.has(m.program()) {
+        if !self.shell.has(m.program()) && !self.sets_up(m) {
             return Err(format!("{} isn't installed on this computer", m.label()));
         }
         if m.helper_name().is_some() && !self.shell.has("pkexec") {
