@@ -137,3 +137,25 @@ fn verifier_is_stable_hex_and_not_the_key() {
     assert_eq!(v, vault_verifier(&key));
     assert_ne!(v, hex(key.as_bytes()));
 }
+
+#[test]
+fn blobs_round_trip_and_are_bound_to_their_id() {
+    let key = ProfileKey::generate();
+    let vault = Vault::new(&key);
+    let png = b"\x89PNG not really".to_vec();
+    let id = vault.blob_id(&png);
+    assert_eq!(id.len(), 64);
+    assert_eq!(id, vault.blob_id(&png));
+    assert_ne!(id, Vault::new(&ProfileKey::generate()).blob_id(&png));
+    let sealed = vault.seal_blob(&id, &png);
+    assert_eq!(vault.open_blob(&id, &sealed).unwrap(), png);
+    // Stored under another id, or by another account: refused.
+    let other = vault.blob_id(b"other");
+    assert!(vault.open_blob(&other, &sealed).is_err());
+    assert!(Vault::new(&ProfileKey::generate())
+        .open_blob(&id, &sealed)
+        .is_err());
+    let mut flipped = sealed.clone();
+    *flipped.last_mut().unwrap() ^= 1;
+    assert!(vault.open_blob(&id, &flipped).is_err());
+}

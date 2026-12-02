@@ -527,8 +527,17 @@ async fn run() -> anyhow::Result<()> {
                     );
                     for (n, e) in entries.iter().enumerate() {
                         let v = &e["value"];
-                        let text: String = s(v, "text").chars().take(70).collect();
-                        let text = text.replace('\n', " ");
+                        let text = if s(v, "kind") == "image" {
+                            format!(
+                                "[image {}×{}, {} KB]",
+                                v["width"],
+                                v["height"],
+                                v["bytes"].as_u64().unwrap_or(0) / 1024
+                            )
+                        } else {
+                            let t: String = s(v, "text").chars().take(70).collect();
+                            t.replace('\n', " ")
+                        };
                         println!("{:>3}. {text}  ({})", n + 1, s(v, "fromName"));
                     }
                 }

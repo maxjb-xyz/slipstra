@@ -283,3 +283,11 @@ input[type="checkbox"] {
 .list.devices li .row {
   margin-top: 0;
 }
+
+.clip-image {
+  max-width: 320px;
+  max-height: 180px;
+  border-radius: 6px;
+  border: 1px solid var(--sl-hairline);
+  object-fit: contain;
+}

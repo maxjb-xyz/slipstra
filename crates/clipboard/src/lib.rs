@@ -1,8 +1,10 @@
 //! Clipboard history: watching the clipboard on each OS, and the rules for the synced history.
 //!
 //! Each copy is a synced item `clip:<millis>-<random>` (category `clipboard`, everywhere) with
-//! `{ "text", "from", "fromName", "at" }`. Only text is kept, up to [`MAX_BYTES`]. The history keeps the
-//! newest [`MAX_ENTRIES`] copies from the last [`MAX_AGE_MILLIS`]; older ones are deleted.
+//! `{ "kind", "from", "fromName", "at" }` plus, for text, `"text"` (up to [`MAX_BYTES`]) and,
+//! for images, `"blob"`, `"width"`, `"height"` and `"bytes"`. An image is a PNG (up to
+//! [`MAX_IMAGE_BYTES`]) stored encrypted in R2 under the blob id. The history keeps the newest
+//! [`MAX_ENTRIES`] copies from the last [`MAX_AGE_MILLIS`]; older ones are deleted.
 //!
 //! Copies that a password manager marks as concealed are never recorded:
 //!
@@ -27,6 +29,12 @@ pub const PREFIX: &str = "clip:";
 pub const MAX_ENTRIES: usize = 100;
 pub const MAX_AGE_MILLIS: u64 = 7 * 24 * 60 * 60 * 1000;
 pub const MAX_BYTES: usize = 64 * 1024;
+/// Largest image kept, as PNG.
+pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+/// Largest image read off the clipboard, in pixels (about a 8K screenshot).
+pub const MAX_PIXELS: u64 = 7680 * 4320;
+/// The R2 blob kind for clipboard images.
+pub const BLOB_KIND: &str = "clip";
 /// A copy from another computer goes on this clipboard only if it's this fresh.
 pub const DELIVER_WITHIN_MILLIS: u64 = 2 * 60 * 1000;
 
@@ -38,20 +46,82 @@ pub enum ClipboardError {
 
 pub type Result<T> = std::result::Result<T, ClipboardError>;
 
+/// An image as PNG.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    pub png: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content {
+    Text(String),
+    Image(Image),
+}
+
 /// What was just copied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Copied {
-    pub text: String,
+    pub content: Content,
     /// A password manager asked for this copy to be left out of history.
     pub concealed: bool,
 }
 
 /// The system clipboard, behind a trait so the agent can be tested with a fake.
 pub trait Clipboard: Send {
-    /// What was copied since the last call, if anything. Only text is reported.
+    /// What was copied since the last call, if anything: text or an image.
     fn changed(&mut self) -> Result<Option<Copied>>;
-    /// Put text on the clipboard. It isn't reported back by `changed`.
-    fn set(&mut self, text: &str) -> Result<()>;
+    /// Put text or an image on the clipboard. It isn't reported back by `changed`.
+    fn set(&mut self, content: &Content) -> Result<()>;
+}
+
+/// Encode RGBA pixels as PNG.
+pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Image> {
+    let mut png = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut png, width, height);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Fast);
+        let mut w = enc.write_header().map_err(unavailable)?;
+        w.write_image_data(rgba).map_err(unavailable)?;
+    }
+    Ok(Image { png, width, height })
+}
+
+/// Decode a PNG to RGBA pixels: `(width, height, rgba)`.
+pub fn decode_png(png_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
+    let mut dec = png::Decoder::new(png_bytes);
+    dec.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = dec.read_info().map_err(unavailable)?;
+    let (w, h) = (reader.info().width, reader.info().height);
+    if u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return Err(ClipboardError::Unavailable("image too large".into()));
+    }
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let frame = reader.next_frame(&mut buf).map_err(unavailable)?;
+    buf.truncate(frame.buffer_size());
+    let rgba = match frame.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::Rgb => buf
+            .chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::GrayscaleAlpha => buf
+            .chunks_exact(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        png::ColorType::Indexed => {
+            return Err(ClipboardError::Unavailable("unexpected indexed PNG".into()))
+        }
+    };
+    Ok((w, h, rgba))
+}
+
+fn unavailable(e: impl std::fmt::Display) -> ClipboardError {
+    ClipboardError::Unavailable(e.to_string())
 }
 
 /// Whether `item` is a clipboard history entry.
@@ -101,18 +171,65 @@ pub fn setting(enabled: bool) -> Item {
 
 /// Whether a copy should be recorded at all.
 pub fn keep(copied: &Copied) -> bool {
-    !copied.concealed && !copied.text.trim().is_empty() && copied.text.len() <= MAX_BYTES
+    if copied.concealed {
+        return false;
+    }
+    match &copied.content {
+        Content::Text(t) => !t.trim().is_empty() && t.len() <= MAX_BYTES,
+        Content::Image(i) => !i.png.is_empty() && i.png.len() <= MAX_IMAGE_BYTES,
+    }
 }
 
-/// A new history entry for `text`, copied on device `from` (shown as `from_name`) at
-/// `now_millis`.
-pub fn entry(text: &str, from: &str, from_name: &str, now_millis: u64) -> Item {
+fn new_id(now_millis: u64) -> String {
     let rand = uuid::Uuid::new_v4().simple().to_string();
+    format!("{PREFIX}{now_millis:013}-{}", &rand[..8])
+}
+
+/// A new text entry, copied on device `from` (shown as `from_name`) at `now_millis`.
+pub fn entry(text: &str, from: &str, from_name: &str, now_millis: u64) -> Item {
     item(
-        format!("{PREFIX}{now_millis:013}-{}", &rand[..8]),
+        new_id(now_millis),
         Category::Clipboard,
-        json!({ "text": text, "from": from, "fromName": from_name, "at": now_millis }),
+        json!({ "kind": "text", "text": text, "from": from, "fromName": from_name, "at": now_millis }),
     )
+}
+
+/// A new image entry for an image already uploaded as blob `blob`.
+pub fn image_entry(
+    image: &Image,
+    blob: &str,
+    from: &str,
+    from_name: &str,
+    now_millis: u64,
+) -> Item {
+    item(
+        new_id(now_millis),
+        Category::Clipboard,
+        json!({
+            "kind": "image",
+            "blob": blob,
+            "width": image.width,
+            "height": image.height,
+            "bytes": image.png.len(),
+            "from": from,
+            "fromName": from_name,
+            "at": now_millis,
+        }),
+    )
+}
+
+/// The blob id of an image entry.
+pub fn blob(item: &Item) -> Option<&str> {
+    item.value.get("blob").and_then(Value::as_str)
+}
+
+/// Whether two entries hold the same copy (same text, or the same image).
+pub fn same_copy(a: &Item, b: &Item) -> bool {
+    match (blob(a), blob(b)) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => text(a) == text(b),
+        _ => false,
+    }
 }
 
 /// When an entry was copied.
@@ -180,13 +297,51 @@ mod tests {
     #[test]
     fn records_only_plain_text_copies() {
         let c = |text: &str, concealed| Copied {
-            text: text.into(),
+            content: Content::Text(text.into()),
             concealed,
         };
         assert!(keep(&c("hello", false)));
         assert!(!keep(&c("hunter2", true)));
         assert!(!keep(&c("   \n", false)));
         assert!(!keep(&c(&"x".repeat(MAX_BYTES + 1), false)));
+        let img = |png: Vec<u8>, concealed| Copied {
+            content: Content::Image(Image {
+                png,
+                width: 1,
+                height: 1,
+            }),
+            concealed,
+        };
+        assert!(keep(&img(vec![1; 10], false)));
+        assert!(!keep(&img(vec![1; 10], true)));
+        assert!(!keep(&img(vec![1; MAX_IMAGE_BYTES + 1], false)));
+    }
+
+    #[test]
+    fn png_round_trips() {
+        let rgba: Vec<u8> = (0..4 * 3 * 2).map(|n| n as u8).collect();
+        let img = encode_png(3, 2, &rgba).unwrap();
+        assert_eq!((img.width, img.height), (3, 2));
+        assert_eq!(decode_png(&img.png).unwrap(), (3, 2, rgba));
+        assert!(decode_png(b"not a png").is_err());
+    }
+
+    #[test]
+    fn image_entries_compare_by_blob() {
+        let img = Image {
+            png: vec![1],
+            width: 1,
+            height: 1,
+        };
+        let a = image_entry(&img, "b1", "laptop", "Laptop", NOW);
+        let b = image_entry(&img, "b1", "desktop", "Desktop", NOW + 1);
+        let c = image_entry(&img, "b2", "laptop", "Laptop", NOW);
+        let t = entry("b1", "laptop", "Laptop", NOW);
+        assert!(same_copy(&a, &b));
+        assert!(!same_copy(&a, &c));
+        assert!(!same_copy(&a, &t));
+        assert_eq!(a.value["kind"], "image");
+        assert_eq!(blob(&a), Some("b1"));
     }
 
     #[test]

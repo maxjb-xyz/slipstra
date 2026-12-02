@@ -190,6 +190,15 @@ async fn clipboard_copy(id: String) -> Result<(), String> {
     ask(Request::ClipboardCopy { id }).await.map(drop)
 }
 
+/// An image entry's picture as a data URL.
+#[tauri::command]
+async fn clipboard_image(id: String) -> Result<String, String> {
+    match ask(Request::ClipboardImage { id }).await? {
+        Response::Image { png_base64 } => Ok(format!("data:image/png;base64,{png_base64}")),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
 /// Delete entries on every computer; an empty list deletes them all.
 #[tauri::command]
 async fn clipboard_delete(ids: Vec<String>) -> Result<(), String> {
@@ -244,6 +253,7 @@ pub fn run() {
             clipboard,
             clipboard_sync,
             clipboard_copy,
+            clipboard_image,
             clipboard_delete
         ])
         .setup(|app| {

@@ -11,6 +11,8 @@ slipstra-core.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+png = "0.17"
+arboard = { version = "3", default-features = false, features = ["image-data"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -26,4 +28,4 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }

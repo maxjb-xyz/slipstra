@@ -1,10 +1,11 @@
-//! NSPasteboard. `changeCount` tells when something new was copied.
+//! NSPasteboard. `changeCount` tells when something new was copied. Text is read natively;
+//! images go through arboard, which converts TIFF and PNG pasteboard data.
 
 use objc2::rc::Retained;
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
 use objc2_foundation::NSString;
 
-use crate::{Clipboard, Copied, Result};
+use crate::{Clipboard, ClipboardError, Content, Copied, Result};
 
 /// Types password managers put on the pasteboard to keep a copy out of history.
 /// See <http://nspasteboard.org>.
@@ -15,17 +16,22 @@ const SKIP_TYPES: [&str; 2] = [
 
 struct Mac {
     board: Retained<NSPasteboard>,
+    images: arboard::Clipboard,
     seen: isize,
 }
 
-// NSPasteboard's general pasteboard is safe to use from any one thread at a time; the agent
-// only touches it from its clipboard task.
+// The general pasteboard is safe to use from any one thread at a time; the agent only touches
+// it from its clipboard thread.
 unsafe impl Send for Mac {}
 
 pub fn system() -> Result<Box<dyn Clipboard>> {
     let board = NSPasteboard::generalPasteboard();
     let seen = board.changeCount();
-    Ok(Box::new(Mac { board, seen }))
+    Ok(Box::new(Mac {
+        board,
+        images: super::arboard()?,
+        seen,
+    }))
 }
 
 impl Clipboard for Mac {
@@ -41,25 +47,36 @@ impl Clipboard for Mac {
                 .any(|t| SKIP_TYPES.iter().any(|s| t.to_string() == *s))
         });
         let text = unsafe { self.board.stringForType(NSPasteboardTypeString) };
-        Ok(text.map(|t| Copied {
-            text: t.to_string(),
-            concealed,
-        }))
+        let content = match text {
+            Some(t) => Content::Text(t.to_string()),
+            None if concealed => return Ok(None),
+            None => match super::read_image(&mut self.images) {
+                Some(img) => Content::Image(img),
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(Copied { content, concealed }))
     }
 
-    fn set(&mut self, text: &str) -> Result<()> {
-        self.board.clearContents();
-        let ok = unsafe {
-            self.board
-                .setString_forType(&NSString::from_str(text), NSPasteboardTypeString)
+    fn set(&mut self, content: &Content) -> Result<()> {
+        let result = match content {
+            Content::Text(text) => {
+                self.board.clearContents();
+                let ok = unsafe {
+                    self.board
+                        .setString_forType(&NSString::from_str(text), NSPasteboardTypeString)
+                };
+                if ok {
+                    Ok(())
+                } else {
+                    Err(ClipboardError::Unavailable(
+                        "the pasteboard refused the text".into(),
+                    ))
+                }
+            }
+            Content::Image(img) => super::write_image(&mut self.images, img),
         };
         self.seen = self.board.changeCount();
-        if ok {
-            Ok(())
-        } else {
-            Err(crate::ClipboardError::Unavailable(
-                "the pasteboard refused the text".into(),
-            ))
-        }
+        result
     }
 }

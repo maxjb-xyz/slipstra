@@ -72,7 +72,11 @@ export function Clipboard() {
           {state.entries.map((e) => (
             <li key={e.id}>
               <div className="clip">
-                <span className="clip-text">{e.value.text}</span>
+                {e.value.kind === "image" ? (
+                  <Picture id={e.id} width={e.value.width} height={e.value.height} />
+                ) : (
+                  <span className="clip-text">{e.value.text}</span>
+                )}
                 <span className="muted">
                   {e.value.fromName} · {new Date(e.value.at).toLocaleString()}
                 </span>
@@ -108,4 +112,19 @@ export function Clipboard() {
       </section>
     </>
   );
+}
+
+/** An image entry, loaded when shown. */
+function Picture({ id, width, height }: { id: string; width?: number; height?: number }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    invoke<string>("clipboard_image", { id }).then(setSrc, () => setFailed(true));
+  }, [id]);
+
+  const size = width && height ? `${width}×${height}` : "Image";
+  if (failed) return <span className="muted">{size} (couldn't load)</span>;
+  if (!src) return <span className="muted">{size}…</span>;
+  return <img className="clip-image" src={src} alt={`Copied image, ${size}`} />;
 }

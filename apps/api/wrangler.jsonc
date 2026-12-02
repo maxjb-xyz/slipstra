@@ -8,6 +8,8 @@
     "bindings": [{ "name": "SYNC_HUB", "class_name": "SyncHub" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SyncHub"] }],
+  // Clipboard images expire with an R2 lifecycle rule, set once per bucket:
+  // `wrangler r2 bucket lifecycle add slipstra-blobs clip-8d clip/ --expire-days 8`
   "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "slipstra-blobs" }],
   "d1_databases": [
     {

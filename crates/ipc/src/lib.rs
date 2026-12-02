@@ -86,6 +86,10 @@ pub enum Request {
     ClipboardCopy {
         id: String,
     },
+    /// An image entry's picture.
+    ClipboardImage {
+        id: String,
+    },
     /// Delete history entries everywhere; an empty list deletes them all.
     ClipboardDelete {
         ids: Vec<String>,
@@ -140,6 +144,10 @@ pub enum Response {
         available: bool,
         /// History items, newest first.
         entries: serde_json::Value,
+    },
+    /// A PNG, base64.
+    Image {
+        png_base64: String,
     },
     /// `slipstra_scan::share::Candidate` list.
     Share {

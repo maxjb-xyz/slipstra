@@ -1,4 +1,5 @@
-//! Win32 clipboard. `GetClipboardSequenceNumber` tells when something new was copied.
+//! Win32 clipboard. `GetClipboardSequenceNumber` tells when something new was copied. Text is
+//! read natively; images go through arboard, which converts device-independent bitmaps.
 
 use windows_sys::Win32::Foundation::{GlobalFree, HANDLE};
 use windows_sys::Win32::System::DataExchange::{
@@ -8,9 +9,10 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 
-use crate::{Clipboard, ClipboardError, Copied, Result};
+use crate::{Clipboard, ClipboardError, Content, Copied, Result};
 
 struct Win {
+    images: arboard::Clipboard,
     seen: u32,
     exclude: u32,
     history_flag: u32,
@@ -23,6 +25,7 @@ fn format(name: &str) -> u32 {
 
 pub fn system() -> Result<Box<dyn Clipboard>> {
     Ok(Box::new(Win {
+        images: super::arboard()?,
         seen: unsafe { GetClipboardSequenceNumber() },
         exclude: format("ExcludeClipboardContentFromMonitorProcessing"),
         history_flag: format("CanIncludeInClipboardHistory"),
@@ -94,26 +97,44 @@ impl Clipboard for Win {
             return Ok(None);
         }
         self.seen = seq;
-        if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT as u32) } == 0 {
-            return Ok(None);
-        }
-        let _open = Open::new()?;
-        let concealed = self.concealed();
-        let Some(bytes) = read(CF_UNICODETEXT as u32) else {
-            return Ok(None);
+        let has_text = unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT as u32) } != 0;
+        let (concealed, text) = {
+            let _open = Open::new()?;
+            let concealed = self.concealed();
+            let text = if has_text {
+                read(CF_UNICODETEXT as u32).map(|bytes| {
+                    let wide: Vec<u16> = bytes
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .take_while(|&c| c != 0)
+                        .collect();
+                    String::from_utf16_lossy(&wide)
+                })
+            } else {
+                None
+            };
+            (concealed, text)
         };
-        let wide: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .take_while(|&c| c != 0)
-            .collect();
-        Ok(Some(Copied {
-            text: String::from_utf16_lossy(&wide),
-            concealed,
-        }))
+        let content = match text {
+            Some(t) => Content::Text(t),
+            None if concealed => return Ok(None),
+            None => match super::read_image(&mut self.images) {
+                Some(img) => Content::Image(img),
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(Copied { content, concealed }))
     }
 
-    fn set(&mut self, text: &str) -> Result<()> {
+    fn set(&mut self, content: &Content) -> Result<()> {
+        let text = match content {
+            Content::Text(t) => t,
+            Content::Image(img) => {
+                super::write_image(&mut self.images, img)?;
+                self.seen = unsafe { GetClipboardSequenceNumber() };
+                return Ok(());
+            }
+        };
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         let _open = Open::new()?;
         unsafe {

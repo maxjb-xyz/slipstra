@@ -181,6 +181,68 @@ impl Vault {
         }
     }
 
+    /// The opaque id for a blob (an image or file stored outside the log): 64 hex characters,
+    /// keyed so the server can't tell what's inside. The same content gets the same id.
+    pub fn blob_id(&self, content: &[u8]) -> String {
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.mac_key)
+            .expect("HMAC takes any key length");
+        mac.update(b"blob\0");
+        mac.update(&Sha256::digest(content));
+        hex(&mac.finalize().into_bytes())
+    }
+
+    fn blob_aad(id: &str) -> Vec<u8> {
+        format!("slipstra/v1\0blob\0{id}").into_bytes()
+    }
+
+    /// Encrypt a blob for upload under `id`.
+    pub fn seal_blob(&self, id: &str, content: &[u8]) -> Vec<u8> {
+        let nonce: [u8; NONCE_LEN] = random();
+        let ct = self
+            .cipher
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: content,
+                    aad: &Self::blob_aad(id),
+                },
+            )
+            .expect("encryption with a valid key can't fail");
+        let mut out = Vec::with_capacity(1 + NONCE_LEN + ct.len());
+        out.push(FORMAT);
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&ct);
+        out
+    }
+
+    /// Decrypt a downloaded blob and check it is the content `id` names.
+    pub fn open_blob(&self, id: &str, sealed: &[u8]) -> Result<Vec<u8>> {
+        let (&format, rest) = sealed
+            .split_first()
+            .ok_or_else(|| VaultError::Damaged("empty".into()))?;
+        if format != FORMAT {
+            return Err(VaultError::Format(format));
+        }
+        if rest.len() < NONCE_LEN {
+            return Err(VaultError::Damaged("too short".into()));
+        }
+        let (nonce, ct) = rest.split_at(NONCE_LEN);
+        let content = self
+            .cipher
+            .decrypt(
+                XNonce::from_slice(nonce),
+                Payload {
+                    msg: ct,
+                    aad: &Self::blob_aad(id),
+                },
+            )
+            .map_err(|_| VaultError::Decrypt)?;
+        if self.blob_id(&content) != id {
+            return Err(VaultError::Mismatch);
+        }
+        Ok(content)
+    }
+
     /// Decrypt an op and check the item inside really belongs to its key and version.
     pub fn open(&self, op: &SealedOp) -> Result<Item> {
         let bytes = B64

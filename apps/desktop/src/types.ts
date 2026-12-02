@@ -125,6 +125,16 @@ export interface ClipboardState {
   available: boolean;
   entries: {
     id: string;
-    value: { text: string; from: string; fromName: string; at: number };
+    value: {
+      kind?: "text" | "image";
+      text?: string;
+      blob?: string;
+      width?: number;
+      height?: number;
+      bytes?: number;
+      from: string;
+      fromName: string;
+      at: number;
+    };
   }[];
 }
