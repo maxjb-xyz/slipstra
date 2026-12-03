@@ -1,8 +1,9 @@
 name: Release
 
-# Push a tag like v0.1.0 (matching the version in Cargo.toml and tauri.conf.json) to build
-# signed releases for every platform, publish them as a GitHub release, and put them in R2,
-# where the app's updater finds them. See docs/releasing.md.
+# Push a tag like v0.1.4 (`pnpm release` does it) to build signed releases for every platform,
+# publish them as a GitHub release, and put them in R2, where the app's updater finds them.
+# The version comes from the tag: the build writes it into the version files itself.
+# See docs/releasing.md.
 
 on:
   push:
@@ -54,7 +55,7 @@ jobs:
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check the release settings and version
+      - name: Check the release settings and set the version from the tag
         shell: bash
         run: |
           missing=""
@@ -63,11 +64,7 @@ jobs:
           [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || missing="$missing secrets.TAURI_SIGNING_PRIVATE_KEY"
           if [ -n "$missing" ]; then echo "::error::Set these first (docs/releasing.md):$missing"; exit 1; fi
           tag="${GITHUB_REF_NAME#v}"
-          cargo_version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
-          app_version=$(node -p 'require("./apps/desktop/src-tauri/tauri.conf.json").version')
-          if [ "$tag" != "$cargo_version" ] || [ "$tag" != "$app_version" ]; then
-            echo "::error::Tag $tag, Cargo.toml $cargo_version and tauri.conf.json $app_version must match"; exit 1
-          fi
+          node .github/scripts/set-version.mjs "$tag"
           echo "VERSION=$tag" >> "$GITHUB_ENV"
       - name: Linux system libraries for Tauri
         if: runner.os == 'Linux'
