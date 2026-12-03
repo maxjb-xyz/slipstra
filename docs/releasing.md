@@ -20,8 +20,17 @@ Run step 4 again whenever `apps/api` changes; migrations only apply once.
 
 ## Each release
 
-1. Set the same version in `Cargo.toml` (`[workspace.package]`), `apps/desktop/src-tauri/tauri.conf.json` and `apps/desktop/package.json`, and merge it.
-2. Tag it: `git tag v0.1.0 && git push origin v0.1.0`.
+From an up-to-date `main`:
+
+```sh
+pnpm release          # next patch, e.g. v0.1.3 -> v0.1.4
+pnpm release minor    # v0.1.3 -> v0.2.0
+pnpm release 0.1.4    # an exact version; add --dry-run to any of these to preview
+```
+
+It tags the latest `main` and pushes the tag. Nothing needs bumping first: the Release workflow takes the version from the tag and writes it into `Cargo.toml`, `Cargo.lock`, `tauri.conf.json` and `apps/desktop/package.json` before building, so the version numbers committed in the repository don't matter. (A plain `git tag v0.1.4 && git push origin v0.1.4` works too.)
+
+To redo a release whose build failed, delete its tag and release it again: `git push origin :refs/tags/v0.1.4 && git tag -d v0.1.4`, then `pnpm release 0.1.4`.
 
 The Release workflow builds and signs the app for macOS (Apple silicon and Intel), Linux (AppImage and deb) and Windows, makes a GitHub release with the installers, and uploads everything to R2 with the manifest last. Installed apps pick it up within six hours.
 
