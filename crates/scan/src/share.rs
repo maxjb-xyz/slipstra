@@ -54,6 +54,38 @@ pub struct Candidate {
     /// Never picked by "everything": SSH keys are synced only one by one, by choice.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sensitive: bool,
+    /// For apps: each OS Slipstra can install it on, or the app it installs there instead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs_on: Vec<RunsOn>,
+}
+
+/// One OS an app can go to.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunsOn {
+    pub os: Os,
+    /// The catalog app installed there instead (CotEditor on macOS for Notepad++).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instead: Option<String>,
+}
+
+/// Where a catalog app can be installed, by OS, with the alternative where it can't.
+pub fn runs_on(app: &CatalogApp, catalog: &BTreeMap<String, CatalogApp>) -> Vec<RunsOn> {
+    OSES.iter()
+        .filter_map(|&os| {
+            if app.installable_on(os) {
+                return Some(RunsOn { os, instead: None });
+            }
+            let alt = app.alternatives.get(os)?;
+            let name = catalog
+                .get(alt)
+                .map_or_else(|| alt.clone(), |a| a.name.clone());
+            Some(RunsOn {
+                os,
+                instead: Some(name),
+            })
+        })
+        .collect()
 }
 
 const OSES: [Os; 3] = [Os::Windows, Os::Macos, Os::Linux];
@@ -138,6 +170,7 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
                 detail: None,
                 synced: false,
                 sensitive: false,
+                runs_on: vec![],
             },
         );
     }
@@ -163,6 +196,7 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
             detail: Some(command.clone()),
             synced: false,
             sensitive: false,
+            runs_on: vec![],
         });
     }
     let mut apps: Vec<Candidate> = apps.into_values().collect();
@@ -194,6 +228,7 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
                 detail: Some("Chrome".into()),
                 synced: false,
                 sensitive: false,
+                runs_on: vec![],
             });
     }
     let mut extensions: Vec<Candidate> = extensions.into_values().collect();
@@ -213,9 +248,11 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
             detail: Some(if dark { "Dark" } else { "Light" }.into()),
             synced: false,
             sensitive: false,
+            runs_on: vec![],
         });
     }
     out.extend(look(&report.look));
+    out.extend(fonts(report));
     let home = crate::home();
     let found: Vec<&CatalogApp> = found_apps.into_values().collect();
     let configs = home
@@ -231,7 +268,6 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
     out.extend(games(report));
     out.extend(saves(report));
     out.extend(bookmarks(report, crate::browsers::chromium_dir));
-    out.extend(fonts(report));
     if let Some(home) = home {
         out.extend(ssh_keys(&home, &report.dev.ssh_keys));
         // A dotfile an app's settings already cover (`.wezterm.lua`) is offered once.
@@ -245,6 +281,16 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
                     !covered.contains(&&local)
                 }),
         );
+    }
+    for c in &mut out {
+        if let Some(app) = c
+            .item
+            .id
+            .strip_prefix("app:")
+            .and_then(|id| catalog.get(id))
+        {
+            c.runs_on = runs_on(app, catalog);
+        }
     }
     out
 }
@@ -267,6 +313,7 @@ pub fn saves(report: &ScanReport) -> Vec<Candidate> {
             detail: Some(format_size(s.size_bytes)),
             synced: false,
             sensitive: false,
+            runs_on: vec![],
         })
         .collect()
 }
@@ -291,6 +338,7 @@ pub fn globals(report: &ScanReport) -> Vec<Candidate> {
             detail: Some(g.manager.clone()),
             synced: false,
             sensitive: false,
+            runs_on: vec![],
         })
         .collect()
 }
@@ -319,6 +367,7 @@ pub fn ssh_keys(home: &std::path::Path, names: &[String]) -> Vec<Candidate> {
                 detail: public.split_whitespace().nth(2).map(str::to_string),
                 synced: false,
                 sensitive: true,
+                runs_on: vec![],
             })
         })
         .collect()
@@ -343,6 +392,7 @@ pub fn settings(report: &ScanReport) -> Vec<Candidate> {
                 detail: Some(if s.on { "On" } else { "Off" }.into()),
                 synced: false,
                 sensitive: false,
+                runs_on: vec![],
             })
         })
         .collect()
@@ -385,6 +435,7 @@ pub fn app_configs(home: &std::path::Path, os: Os, apps: &[&CatalogApp]) -> Vec<
                 detail: None,
                 synced: false,
                 sensitive: false,
+                runs_on: vec![],
             });
         }
     }
@@ -411,6 +462,7 @@ pub fn games(report: &ScanReport) -> Vec<Candidate> {
             detail: (g.size_bytes > 0).then(|| format_size(g.size_bytes)),
             synced: false,
             sensitive: false,
+            runs_on: vec![],
         })
         .collect()
 }
@@ -459,6 +511,7 @@ pub fn bookmarks(
             detail: Some(format!("{count} bookmarks")),
             synced: false,
             sensitive: false,
+            runs_on: vec![],
         });
     }
     out
@@ -476,6 +529,7 @@ pub fn look(look: &crate::look::Look) -> Vec<Candidate> {
             detail: Some(detail),
             synced: false,
             sensitive: false,
+            runs_on: vec![],
         })
     };
     if let Some(path) = &look.wallpaper {
@@ -519,6 +573,39 @@ pub fn look(look: &crate::look::Look) -> Vec<Candidate> {
     out
 }
 
+/// A folder the person picked to sync (`folder:~/Documents/Notes`). It must be inside the
+/// home folder, so it lands at the same place on every computer.
+pub fn folder(path: &std::path::Path, home: &std::path::Path) -> Result<Candidate, String> {
+    let rel = path
+        .strip_prefix(home)
+        .map_err(|_| "pick a folder inside your home folder".to_string())?;
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if parts.is_empty() {
+        return Err("pick a folder inside your home folder, not the whole home folder".into());
+    }
+    if parts.iter().any(|p| p.starts_with('.')) {
+        return Err("hidden folders can't be synced".into());
+    }
+    let shown = format!("~/{}", parts.join("/"));
+    Ok(Candidate {
+        item: item(
+            format!("folder:{shown}"),
+            Category::File,
+            Scope::Everywhere,
+            json!({ "path": shown, "folderPath": path.to_string_lossy() }),
+        ),
+        label: parts.last().cloned().unwrap_or_default(),
+        group: "Folders".into(),
+        detail: Some(shown),
+        synced: false,
+        sensitive: false,
+        runs_on: vec![],
+    })
+}
+
 /// Fonts that can be installed per user elsewhere.
 pub fn fonts(report: &ScanReport) -> Vec<Candidate> {
     const EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "otc"];
@@ -546,6 +633,7 @@ pub fn fonts(report: &ScanReport) -> Vec<Candidate> {
             detail: None,
             synced: false,
             sensitive: false,
+            runs_on: vec![],
         })
         .collect()
 }
@@ -603,6 +691,7 @@ pub fn dotfiles(home: &std::path::Path, rels: &[String], os: Os) -> Vec<Candidat
             detail: None,
             synced: false,
             sensitive: false,
+            runs_on: vec![],
         });
     }
     out
@@ -772,6 +861,9 @@ mod tests {
         assert_eq!(got[0].item.value["dark"], true);
         assert_eq!(got[0].item.scope, Scope::Everywhere);
         assert_eq!(got[1].detail.as_deref(), Some("Purple"));
+        let vscode = got.iter().find(|c| c.item.id == "app:vscode").unwrap();
+        assert_eq!(vscode.runs_on.len(), 3);
+        assert!(vscode.runs_on.iter().all(|r| r.instead.is_none()));
         assert_eq!(got[2].item.value["minutes"], 5);
         assert_eq!(got[4].item.scope, Scope::Everywhere);
         assert_eq!(got[5].item.category, Category::Extension);
@@ -917,5 +1009,34 @@ mod tests {
         assert_eq!(f.len(), 1, "web fonts aren't installable");
         assert_eq!(f[0].item.id, "font:Inter.ttf");
         assert_eq!(f[0].item.category, Category::Font);
+    }
+
+    #[test]
+    fn apps_say_where_they_run() {
+        let catalog = slipstra_catalog::builtin();
+        let npp = &catalog["notepad-plus-plus"];
+        let got = runs_on(npp, &catalog);
+        assert_eq!(
+            got[0],
+            RunsOn {
+                os: Os::Windows,
+                instead: None
+            }
+        );
+        assert!(got
+            .iter()
+            .any(|r| r.os == Os::Macos && r.instead.as_deref() == Some("CotEditor")));
+    }
+
+    #[test]
+    fn folders_must_be_inside_home() {
+        let home = std::path::Path::new("/home/max");
+        let c = folder(std::path::Path::new("/home/max/Documents/Notes"), home).unwrap();
+        assert_eq!(c.item.id, "folder:~/Documents/Notes");
+        assert_eq!(c.label, "Notes");
+        assert_eq!(c.item.value["path"], "~/Documents/Notes");
+        assert!(folder(std::path::Path::new("/etc"), home).is_err());
+        assert!(folder(home, home).is_err());
+        assert!(folder(std::path::Path::new("/home/max/.ssh"), home).is_err());
     }
 }

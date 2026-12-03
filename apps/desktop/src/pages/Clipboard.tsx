@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Check, ClipboardList, Copy, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ClipboardState } from "../types";
-import { Card, Empty, Icon, Toggle, TopBar, useAgentChange, when } from "../ui";
+import { Card, Empty, Icon, SkeletonRows, Toggle, TopBar, useAgentChange, when } from "../ui";
 
 /** Clipboard history shared between the person's computers. */
 export function Clipboard() {
@@ -77,12 +77,7 @@ export function Clipboard() {
         </Card>
         <Card title="History" count={state?.entries.length}>
           {!state ? (
-            <Empty>
-              <span className="hint-line center">
-                <span className="spinner" />
-                Loading…
-              </span>
-            </Empty>
+            <SkeletonRows rows={5} icon={false} />
           ) : state.entries.length === 0 ? (
             <Empty icon={ClipboardList} title="Nothing copied yet">
               {state.enabled

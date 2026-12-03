@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowRight, ArrowRightLeft, History, Plus, Undo2 } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, History, Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { type Page, type Shared, syncedIds } from "../App";
 import type { TimelineEntry } from "../types";
@@ -18,8 +18,6 @@ export function Home({
   moveHere: boolean;
 }) {
   const [entries, setEntries] = useState<TimelineEntry[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
     invoke<TimelineEntry[]>("timeline").then(setEntries, () => {});
@@ -30,21 +28,6 @@ export function Home({
     return () => clearInterval(id);
   }, [load]);
   useAgentChange(load);
-
-  const undoable = entries.find((e) => e.kind === "applied" && !e.undoneBy);
-  async function undo() {
-    if (!undoable) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await invoke("undo", { entryId: undoable.id });
-      load();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   const status = shared.sync?.status;
   const approved = shared.devices.filter((d) => d.status === "approved");
@@ -67,16 +50,6 @@ export function Home({
   return (
     <>
       <TopBar title="Overview">
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={!undoable || busy}
-          onClick={undo}
-          title={undoable ? `Undo: ${entryTitle(undoable)}` : "Nothing to undo"}
-        >
-          <Icon icon={Undo2} size={14} />
-          Undo last change
-        </button>
         <button type="button" className="btn-primary" onClick={() => go("Move")}>
           <Icon icon={ArrowRightLeft} size={14} />
           Move to new computer
@@ -101,7 +74,6 @@ export function Home({
           </div>
         )}
         <PendingApprovals shared={shared} />
-        {error && <div className="banner danger">{error}</div>}
         <div className="stats">
           <Stat
             label="Sync status"

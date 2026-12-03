@@ -103,13 +103,39 @@
     "blender",
   ]);
 
+  // Where each sample app can go, as the catalog says.
+  const RUNS_ON = {
+    raycast: [
+      { os: "macos" },
+      { os: "windows", instead: "PowerToys Run" },
+      { os: "linux", instead: "Ulauncher" },
+    ],
+    "1password": [{ os: "macos" }, { os: "windows" }, { os: "linux" }],
+    notion: [{ os: "macos" }, { os: "windows" }],
+    figma: [{ os: "macos" }, { os: "windows" }, { os: "linux", instead: "Penpot" }],
+  };
   const candidates = [
     ...apps.map(([id, name]) => ({
       item: item(`app:${id}`, "app", { name }),
       label: name,
       group: "Apps",
       synced: syncedApps.has(id),
+      runsOn: RUNS_ON[id] ?? [{ os: "macos" }, { os: "windows" }, { os: "linux" }],
     })),
+    {
+      item: item("folder:~/Documents/Notes", "file", { path: "~/Documents/Notes" }),
+      label: "Notes",
+      group: "Folders",
+      detail: "~/Documents/Notes · 248 files",
+      synced: true,
+    },
+    {
+      item: item("folder:~/Code/slipstra", "file", { path: "~/Code/slipstra" }),
+      label: "slipstra",
+      group: "Folders",
+      detail: "~/Code/slipstra · 1,204 files",
+      synced: true,
+    },
     {
       item: item("setting:natural-scrolling", "setting", { on: true }),
       label: "Natural scrolling",
@@ -573,6 +599,8 @@
     app_icons: () => ({}),
     update_status: () => ({ current: "0.1.0", state: "upToDate" }),
     check_for_update: () => ({ current: "0.1.0", state: "upToDate" }),
+    // The agent answers when something changes; here nothing does.
+    wait_for_change: () => new Promise(() => {}),
     "plugin:event|listen": () => 1,
     "plugin:event|unlisten": () => null,
     "plugin:os|platform": () => params.get("os") ?? "macos",
@@ -583,7 +611,8 @@
     invoke: async (cmd) => {
       const f = answers[cmd];
       if (!f) return null;
-      return structuredClone(f());
+      const v = f();
+      return v instanceof Promise ? v : structuredClone(v);
     },
     transformCallback: () => ++cb,
     unregisterCallback: () => {},

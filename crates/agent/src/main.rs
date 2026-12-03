@@ -124,6 +124,7 @@ async fn run() -> anyhow::Result<()> {
     clipboard::spawn(state.clone());
     saves::spawn(state.clone());
     catalog::spawn(state.clone());
+    files::spawn_folder_rescan(state.clone());
     // Start sync when signed in, and keep checking: a computer waiting for approval picks
     // up its key and starts syncing on its own.
     tokio::spawn({
@@ -531,6 +532,34 @@ async fn handle_inner(req: Request, state: Arc<State>) -> Response {
             if let Some(rt) = state.sync.lock().await.as_ref() {
                 let r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
                 slipstra_scan::share::mark_synced(&mut candidates, r.items());
+                // Folders this computer shares, with their switch on.
+                for i in r
+                    .items()
+                    .iter()
+                    .filter(|i| !i.deleted && files::is_own_folder(&state, i))
+                {
+                    let n = slipstra_apply::appliers::folder::files(i).len();
+                    let mut item = i.clone();
+                    item.value.remove("files");
+                    let path = item
+                        .value
+                        .get("path")
+                        .and_then(|p| p.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    candidates.push(slipstra_scan::share::Candidate {
+                        label: path.rsplit('/').next().unwrap_or(&path).to_string(),
+                        group: "Folders".into(),
+                        detail: Some(format!(
+                            "{path} · {n} file{}",
+                            if n == 1 { "" } else { "s" }
+                        )),
+                        synced: true,
+                        sensitive: false,
+                        runs_on: vec![],
+                        item,
+                    });
+                }
             }
             Response::Share {
                 candidates: to_value(&candidates),
