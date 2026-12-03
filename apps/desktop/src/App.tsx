@@ -21,7 +21,15 @@ import { Timeline } from "./pages/Timeline";
 import { Updates } from "./pages/Updates";
 import { Welcome } from "./pages/Welcome";
 import type { AccountState, AppUpdate, DeviceSummary, SyncedItems } from "./types";
-import { AppIconsProvider, Icon, isMac, Logo, useAgentChange } from "./ui";
+import {
+  AppIconsProvider,
+  Icon,
+  isMac,
+  Logo,
+  useAgentChange,
+  useWindowFrame,
+  WindowControls,
+} from "./ui";
 
 export type Page =
   | "Overview"
@@ -112,12 +120,11 @@ function useShared(): Shared {
 }
 
 export function App() {
-  useEffect(() => {
-    document.documentElement.classList.toggle("mac", isMac());
-  }, []);
+  useWindowFrame();
   return (
     <AppIconsProvider>
       <Shell />
+      <WindowControls />
     </AppIconsProvider>
   );
 }
@@ -152,6 +159,7 @@ function Shell() {
 
   return (
     <div className="shell">
+      <div className="window-strip" data-tauri-drag-region />
       <nav className="sidebar" aria-label="Main">
         <div className="sidebar-chrome" data-tauri-drag-region />
         <div className="brand" data-tauri-drag-region>

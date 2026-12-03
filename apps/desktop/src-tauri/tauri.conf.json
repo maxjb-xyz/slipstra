@@ -18,18 +18,20 @@
         "height": 720,
         "minWidth": 800,
         "minHeight": 520,
-        "backgroundColor": "#000000",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "trafficLightPosition": {
           "x": 18,
           "y": 20
-        }
+        },
+        "transparent": true,
+        "theme": "Dark"
       }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
-    }
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": true,
