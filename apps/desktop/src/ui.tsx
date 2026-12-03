@@ -5,6 +5,7 @@ import {
   AppWindow,
   ChevronRight,
   FileText,
+  Folder,
   Gamepad2,
   KeyRound,
   type LucideIcon,
@@ -80,6 +81,7 @@ const KIND_ICON: Record<string, LucideIcon> = {
   look: Palette,
   file: FileText,
   font: Type,
+  folder: Folder,
   key: KeyRound,
   dev: SquareTerminal,
 };
@@ -309,6 +311,11 @@ export function Toggle({
   );
 }
 
+/** A small keyboard shortcut hint. */
+export function Kbd({ children }: { children: ReactNode }) {
+  return <kbd>{children}</kbd>;
+}
+
 export function Tag({ children, tone }: { children: ReactNode; tone?: "accent" }) {
   return <span className={tone ? `tag ${tone}` : "tag"}>{children}</span>;
 }
@@ -370,10 +377,14 @@ async function watchAgent() {
   let since = 0;
   while (changeListeners.size > 0) {
     try {
+      const started = Date.now();
       const seq = await invoke<number>("wait_for_change", { since });
-      if (seq !== since) {
+      if (typeof seq === "number" && seq !== since) {
         since = seq;
         for (const fn of changeListeners) fn();
+      } else if (Date.now() - started < 1000) {
+        // An answer that came back at once with nothing new: don't spin.
+        await new Promise((r) => setTimeout(r, 5000));
       }
     } catch {
       // The agent is restarting or too old to answer; the pages' slow polls cover it.
@@ -396,3 +407,63 @@ export function useAgentChange(fn: () => void) {
     };
   }, [fn]);
 }
+
+// ---- Loading ------------------------------------------------------------------------------
+
+/** Placeholder rows shaped like the list that's coming, instead of a spinner. */
+export function SkeletonRows({ rows = 6, icon = true }: { rows?: number; icon?: boolean }) {
+  return (
+    <div className="skeleton-rows" role="status" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }, (_, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: placeholders have no identity
+        <div className="skeleton-row" key={i} style={{ animationDelay: `${i * 60}ms` }}>
+          {icon && <span className="skel skel-icon" />}
+          <span className="skel" style={{ width: `${28 + ((i * 37) % 30)}%` }} />
+          <span className="skel skel-short" />
+          <span className="skel skel-pill" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Where an app can go: each OS's mark, dimmed where it can't, ringed where another app
+ * stands in for it. */
+export function RunsOn({ runsOn }: { runsOn: { os: string; instead?: string }[] }) {
+  return (
+    <span className="runs-on">
+      {(["macos", "windows", "linux"] as const).map((os) => {
+        const r = runsOn.find((x) => x.os === os);
+        const title = !r
+          ? `Not on ${osName(os)}`
+          : r.instead
+            ? `${r.instead} on ${osName(os)}`
+            : `Installs on ${osName(os)}`;
+        return (
+          <span
+            key={os}
+            className={!r ? "os-chip off" : r.instead ? "os-chip alt" : "os-chip"}
+            title={title}
+            role="img"
+            aria-label={title}
+          >
+            <OsLogo os={os} size={13} />
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/** Accent colors by name, as Slipstra carries them between computers. */
+export const ACCENT_COLORS: Record<string, string> = {
+  blue: "#007aff",
+  teal: "#2190a4",
+  green: "#62ba46",
+  yellow: "#ffc600",
+  orange: "#f7821b",
+  red: "#e0383e",
+  pink: "#f74f9e",
+  purple: "#a550a7",
+  graphite: "#8c8c8c",
+};

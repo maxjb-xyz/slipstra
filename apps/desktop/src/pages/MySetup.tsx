@@ -1,25 +1,54 @@
 import { invoke } from "@tauri-apps/api/core";
-import { CircleCheck, Search, SearchX } from "lucide-react";
+import { CircleCheck, FolderPlus, Search, SearchX } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Shared } from "../App";
 import type { ShareCandidate, SyncItem } from "../types";
-import { AppIcon, Card, Crumbs, Empty, Icon, Status, Tag, Toggle, TopBar } from "../ui";
+import {
+  ACCENT_COLORS,
+  AppIcon,
+  Card,
+  Crumbs,
+  Empty,
+  Icon,
+  isMac,
+  Kbd,
+  RunsOn,
+  SkeletonRows,
+  Status,
+  Tag,
+  Toggle,
+  TopBar,
+} from "../ui";
 import { itemName } from "./Devices";
 
 type Group = ShareCandidate["group"];
 
-const TABS: { name: string; groups: Group[] }[] = [
-  { name: "Apps", groups: ["Apps"] },
-  { name: "Settings", groups: ["Settings"] },
-  { name: "Extensions", groups: ["Extensions", "Bookmarks"] },
-  { name: "Look", groups: ["Look"] },
-  { name: "Files", groups: ["App settings", "Dotfiles", "Fonts"] },
-  { name: "Games", groups: ["Games", "Game saves"] },
-  { name: "Developer", groups: ["Developer tools", "SSH keys"] },
+/** Tabs by what people think of together, each listing its kinds in this order. */
+const TABS: { name: string; groups: Group[]; note: string }[] = [
+  {
+    name: "Apps",
+    groups: ["Apps", "Developer tools", "Games"],
+    note: "Apps install on your other computers, or the app that stands in for them there.",
+  },
+  {
+    name: "Look & settings",
+    groups: ["Look", "Fonts", "Settings"],
+    note: "Your wallpaper, colors, fonts and system settings follow you to every computer.",
+  },
+  {
+    name: "Browser",
+    groups: ["Extensions", "Bookmarks"],
+    note: "Extensions and bookmarks show up in the same browser on your other computers.",
+  },
+  {
+    name: "Files",
+    groups: ["Folders", "App settings", "Dotfiles", "Game saves", "SSH keys"],
+    note: "Folders you add are copied to the same place on your other computers, encrypted on the way.",
+  },
 ];
 
 /** The tab for synced items this computer keeps as they are. */
-const EXCEPTIONS = "Exceptions";
+const EXCEPTIONS = "Kept as is here";
 
 /** What this computer has that can sync, with a switch for each. */
 export function MySetup({ shared }: { shared: Shared }) {
@@ -52,7 +81,21 @@ export function MySetup({ shared }: { shared: Shared }) {
     }
   }
 
+  async function addFolder() {
+    setBusy("folder");
+    setError(null);
+    try {
+      const added = await invoke<string | null>("add_folder");
+      if (added) load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const all = candidates ?? [];
+  const current = TABS.find((x) => x.name === tab);
   const inTab = (name: string) => {
     const t = TABS.find((x) => x.name === name);
     return all.filter((c) => t?.groups.includes(c.group));
@@ -62,9 +105,11 @@ export function MySetup({ shared }: { shared: Shared }) {
     (c) => !q || c.label.toLowerCase().includes(q) || c.detail?.toLowerCase().includes(q),
   );
   const notSynced = rows.filter((c) => !c.synced && !c.sensitive);
-
-  const hasDetail = rows.some((c) => c.detail);
   const syncedHere = rows.filter((c) => c.synced).length;
+  const sections = (current?.groups ?? [])
+    .map((g) => ({ group: g, rows: rows.filter((c) => c.group === g) }))
+    .filter((s) => s.rows.length > 0 || (s.group === "Folders" && !q));
+  const showHeads = sections.length > 1;
 
   return (
     <>
@@ -77,7 +122,9 @@ export function MySetup({ shared }: { shared: Shared }) {
                 placeholder={`Filter ${tab.toLowerCase()}`}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setFilter("")}
               />
+              <Kbd>{isMac() ? "⌘F" : "Ctrl F"}</Kbd>
             </label>
             <button
               type="button"
@@ -85,11 +132,13 @@ export function MySetup({ shared }: { shared: Shared }) {
               disabled={busy !== null || notSynced.length === 0}
               onClick={() => set(notSynced, true)}
               title={
-                notSynced.length ? undefined : `Every one of these ${tab.toLowerCase()} is synced`
+                notSynced.length
+                  ? `Turn on syncing for the ${notSynced.length} shown here that aren't synced yet`
+                  : "Everything shown here is synced"
               }
             >
               <Icon icon={CircleCheck} size={14} />
-              {notSynced.length ? `Sync all ${notSynced.length}` : "All synced"}
+              {notSynced.length ? `Sync ${notSynced.length} more` : "All synced"}
             </button>
           </>
         )}
@@ -102,13 +151,14 @@ export function MySetup({ shared }: { shared: Shared }) {
               key={name}
               type="button"
               className={tab === name ? "tab active" : "tab"}
+              aria-pressed={tab === name}
               onClick={() => {
                 setTab(name);
                 setFilter("");
               }}
             >
               {name}
-              {n !== undefined && <span className="count">{candidates === null ? "" : n}</span>}
+              {n !== undefined && candidates !== null && <span className="count">{n}</span>}
             </button>
           );
         })}
@@ -119,64 +169,74 @@ export function MySetup({ shared }: { shared: Shared }) {
           <OnThisComputer shared={shared} />
         ) : (
           <Card>
+            <div className="card-note setup-note">
+              {current?.note} Switch one on to sync it; switching it off stops syncing and removes
+              nothing.
+            </div>
             {candidates === null ? (
-              <Empty>
-                <span className="hint-line center">
-                  <span className="spinner" />
-                  Looking at this computer…
-                </span>
-              </Empty>
-            ) : rows.length === 0 ? (
+              <SkeletonRows rows={8} />
+            ) : rows.length === 0 && !sections.length ? (
               <Empty icon={SearchX} title={q ? "Nothing matches" : `No ${tab.toLowerCase()} found`}>
                 {q
                   ? `Nothing in ${tab.toLowerCase()} matches "${filter}".`
                   : "Slipstra didn't find any on this computer it knows how to sync yet."}
               </Empty>
             ) : (
-              <table className="t">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    {hasDetail && <th>Details</th>}
-                    <th>Goes to</th>
-                    <th className="right shrink">Sync</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((c) => (
-                    <tr key={c.item.id}>
-                      <td>
-                        <span className="name-cell">
-                          <AppIcon
-                            id={c.item.id.startsWith("app:") ? c.item.id : undefined}
-                            name={c.label}
-                            kind={iconKind(c.group)}
-                          />
-                          {c.label}
-                          {c.sensitive && !c.synced && <Tag>Turn on one by one</Tag>}
-                        </span>
-                      </td>
-                      {hasDetail && <td className="muted-cell">{c.detail ?? ""}</td>}
-                      <td className="muted-cell">{c.synced ? scopeText(c.item) : "Only here"}</td>
-                      <td className="right">
-                        <Toggle
-                          on={c.synced}
-                          label={`Sync ${c.label}`}
+              sections.map((sec) => (
+                <section key={sec.group}>
+                  {(showHeads || sec.group === "Folders") && (
+                    <div className="section-head">
+                      {sec.group}
+                      <span className="count">{sec.rows.length || ""}</span>
+                      {sec.group === "Folders" && (
+                        <button
+                          type="button"
+                          className="btn-ghost btn-small push-right"
                           disabled={busy !== null}
-                          onChange={(on) => set([c], on)}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                          onClick={addFolder}
+                        >
+                          <Icon icon={FolderPlus} size={14} />
+                          {busy === "folder" ? "Adding…" : "Add folder"}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {sec.rows.length === 0 ? (
+                    <div className="card-note faint">
+                      Add a folder like Documents or a projects folder to keep it on every computer.
+                    </div>
+                  ) : (
+                    <SetupTable
+                      rows={sec.rows}
+                      busy={busy}
+                      onSet={(c, on) => set([c], on)}
+                      apps={sec.group === "Apps" || sec.group === "Developer tools"}
+                    />
+                  )}
+                </section>
+              ))
             )}
             {rows.length > 0 && (
               <div className="card-foot">
                 <span>
-                  {syncedHere} of {rows.length} synced. Turning one off stops syncing it. Nothing is
-                  uninstalled or removed.
+                  {syncedHere} of {rows.length} synced
                 </span>
+                {tab === "Apps" && (
+                  <span className="setup-legend">
+                    <span>
+                      <span className="os-chip">
+                        <RunsOnDot />
+                      </span>
+                      Installs there
+                    </span>
+                    <span>
+                      <span className="os-chip alt">
+                        <RunsOnDot />
+                      </span>
+                      Another app stands in
+                    </span>
+                  </span>
+                )}
               </div>
             )}
           </Card>
@@ -186,6 +246,87 @@ export function MySetup({ shared }: { shared: Shared }) {
   );
 }
 
+function RunsOnDot() {
+  return <span className="sdot" style={{ background: "currentColor", width: 5, height: 5 }} />;
+}
+
+function SetupTable({
+  rows,
+  busy,
+  onSet,
+  apps,
+}: {
+  rows: ShareCandidate[];
+  busy: string | null;
+  onSet: (c: ShareCandidate, on: boolean) => void;
+  apps: boolean;
+}) {
+  const hasDetail = rows.some((c) => c.detail);
+  return (
+    <table className="t fixed">
+      <colgroup>
+        <col />
+        {hasDetail && <col style={{ width: "26%" }} />}
+        {apps && <col style={{ width: 108 }} />}
+        <col style={{ width: 140 }} />
+        <col style={{ width: 64 }} />
+      </colgroup>
+      <thead>
+        <tr>
+          <th>Name</th>
+          {hasDetail && <th>Details</th>}
+          {apps && <th>Runs on</th>}
+          <th>Syncs to</th>
+          <th className="right">Sync</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((c) => (
+          <tr key={c.item.id}>
+            <td>
+              <span className="name-cell ellipsis">
+                <AppIcon
+                  id={c.item.id.startsWith("app:") ? c.item.id : undefined}
+                  name={c.label}
+                  kind={iconKind(c.group)}
+                  size={26}
+                />
+                <span className="ellipsis">{c.label}</span>
+                {c.sensitive && !c.synced && <Tag>Turn on one by one</Tag>}
+              </span>
+            </td>
+            {hasDetail && <td className="muted-cell ellipsis">{detail(c)}</td>}
+            {apps && <td>{c.runsOn?.length ? <RunsOn runsOn={c.runsOn} /> : null}</td>}
+            <td className="muted-cell">{c.synced ? scopeText(c.item) : "Not synced"}</td>
+            <td className="right">
+              <Toggle
+                on={c.synced}
+                label={`Sync ${c.label}`}
+                disabled={busy !== null}
+                onChange={(on) => onSet(c, on)}
+              />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** The detail column, with a color swatch for the accent. */
+function detail(c: ShareCandidate) {
+  const accent = c.item.value.accent;
+  if (c.item.id === "look:accent-color" && typeof accent === "string") {
+    return (
+      <>
+        <span className="swatch" style={{ background: ACCENT_COLORS[accent] ?? "#888" }} />
+        {c.detail}
+      </>
+    );
+  }
+  return c.detail ?? "";
+}
+
 function iconKind(group: Group) {
   if (group === "Apps" || group === "Developer tools") return "app" as const;
   if (group === "Extensions") return "extension" as const;
@@ -193,6 +334,7 @@ function iconKind(group: Group) {
   if (group === "Settings") return "setting" as const;
   if (group === "Look") return "look" as const;
   if (group === "Fonts") return "font" as const;
+  if (group === "Folders") return "folder" as const;
   if (group === "SSH keys") return "key" as const;
   return "file" as const;
 }
@@ -236,12 +378,7 @@ function OnThisComputer({ shared }: { shared: Shared }) {
   if (!data)
     return (
       <Card>
-        <Empty>
-          <span className="hint-line center">
-            <span className="spinner" />
-            Loading…
-          </span>
-        </Empty>
+        <SkeletonRows rows={6} />
       </Card>
     );
   const mine = (i: SyncItem) =>

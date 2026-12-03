@@ -88,7 +88,7 @@ impl Handle {
     }
 }
 
-fn host_name() -> String {
+pub(crate) fn host_name() -> String {
     std::env::var("COMPUTERNAME")
         .ok()
         .or_else(|| {

@@ -1655,3 +1655,73 @@ fn idle_lock_time_on_each_os() {
     assert!(calls
         .contains(&"powercfg /setdcvalueindex SCHEME_CURRENT SUB_VIDEO VIDEOIDLE 180".to_string()));
 }
+
+#[test]
+fn folders_copy_new_files_keep_local_edits_and_undo() {
+    use crate::appliers::folder::{conflict_name, valid_rel, Folders};
+    use crate::appliers::game_save::sha256_hex;
+    let f = fixture();
+    let chunks = f.data.join("chunks");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let put = |bytes: &[u8]| {
+        let id = sha256_hex(bytes);
+        std::fs::write(chunks.join(&id), bytes).unwrap();
+        json!({ "rel": "", "bytes": bytes.len(), "sha256": sha256_hex(bytes), "chunks": [id] })
+    };
+    let file = |rel: &str, bytes: &[u8]| {
+        let mut v = put(bytes);
+        v["rel"] = json!(rel);
+        v
+    };
+    let notes = |files: Vec<Value>| {
+        item(
+            "folder:~/Documents/Notes",
+            Category::File,
+            json!({ "path": "~/Documents/Notes", "from": "MacBook Pro", "files": files }),
+        )
+    };
+    let root = f.home.join("Documents/Notes");
+    let folders = || {
+        Folders::new(
+            FileApplier::new(Some(f.home.clone())).with_chunks(chunks.clone()),
+            Some(f.data.join("folders")),
+        )
+    };
+
+    // First copy: both files land.
+    let v1 = notes(vec![file("a.md", b"one"), file("sub/b.txt", b"two")]);
+    let a = folders();
+    assert_eq!(a.check(&Action::Add, &v1), Ok(()));
+    let before = a.capture(&v1).unwrap();
+    a.apply(&v1).unwrap();
+    assert_eq!(std::fs::read(root.join("a.md")).unwrap(), b"one");
+    assert_eq!(std::fs::read(root.join("sub/b.txt")).unwrap(), b"two");
+
+    // An update overwrites a file Slipstra wrote, but one edited here is kept and the
+    // incoming one is saved next to it.
+    std::fs::write(root.join("sub/b.txt"), b"edited here").unwrap();
+    let v2 = notes(vec![file("a.md", b"one v2"), file("sub/b.txt", b"two v2")]);
+    a.apply(&v2).unwrap();
+    assert_eq!(std::fs::read(root.join("a.md")).unwrap(), b"one v2");
+    assert_eq!(
+        std::fs::read(root.join("sub/b.txt")).unwrap(),
+        b"edited here"
+    );
+    assert_eq!(
+        std::fs::read(root.join("sub/b (from MacBook Pro).txt")).unwrap(),
+        b"two v2"
+    );
+
+    // Undo of the first copy takes away what it added and is still as Slipstra left it.
+    a.restore(&v1, &before).unwrap();
+    assert!(!root.join("a.md").exists());
+    assert!(root.join("sub/b.txt").exists());
+
+    // Paths that would leave the folder are refused.
+    assert!(!valid_rel("../x"));
+    assert!(!valid_rel("/etc/passwd"));
+    assert!(valid_rel("a/b c.md"));
+    let bad = notes(vec![file("../escape.txt", b"x")]);
+    assert!(a.check(&Action::Add, &bad).is_err());
+    assert_eq!(conflict_name("README", "PC"), "README (from PC)");
+}

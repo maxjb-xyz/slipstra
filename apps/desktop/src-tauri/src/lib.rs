@@ -66,6 +66,31 @@ async fn wait_for_change(since: u64) -> Result<u64, String> {
     }
 }
 
+/// Ask for a folder in the home folder and start syncing it. Returns its name, or None
+/// when the person closed the picker.
+#[tauri::command]
+async fn add_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(std::path::PathBuf::from)
+        .ok_or("no home folder")?;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Choose a folder to sync")
+        .set_directory(&home)
+        .blocking_pick_folder();
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    let candidate = slipstra_scan::share::folder(&path, &home)?;
+    let mut item = candidate.item;
+    item.deleted = false;
+    ask(Request::SyncFromHere { items: vec![item] }).await?;
+    Ok(Some(candidate.label))
+}
+
 /// The Slipstra API: `SLIPSTRA_API_URL` when the app runs, else the one the build was made
 /// for, else a local `wrangler dev`.
 fn api_url() -> String {
@@ -338,8 +363,10 @@ fn show_main(app: &tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             wait_for_change,
+            add_folder,
             scan,
             agent_status,
             timeline,
