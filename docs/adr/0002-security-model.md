@@ -13,6 +13,7 @@ A managed device can hold both. Items an org pushes or must audit live in the or
 
 ## Other rules
 
+- TLS to the API uses rustls on aws-lc-rs and offers the hybrid post-quantum key exchange X25519MLKEM768 first (`crates/account/src/tls.rs`). Every program that connects installs that provider at startup.
 - Everything is encrypted on the device (XChaCha20-Poly1305) before it leaves. The hub sees opaque item keys, clock stamps and ciphertext only.
 - Device keys live in the OS keychain. New devices are approved from an existing device or with a recovery code.
 - Public setup pages are a separate, stripped, unencrypted copy of what the person chose to share.

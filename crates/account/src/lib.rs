@@ -6,6 +6,7 @@
 
 pub mod api;
 pub mod store;
+pub mod tls;
 
 use std::path::{Path, PathBuf};
 

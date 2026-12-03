@@ -64,6 +64,8 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Post-quantum TLS for every connection to the API (see slipstra_account::tls).
+    slipstra_account::tls::install();
     match Cli::parse().command.unwrap_or(Command::Run) {
         Command::Run => run().await,
         Command::Install => {
