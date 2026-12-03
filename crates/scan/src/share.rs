@@ -7,7 +7,9 @@
 //!   alternative where the app doesn't run (CotEditor on a Mac for Notepad++);
 //! - settings files of those apps that the catalog knows, everywhere unless only this OS
 //!   has them (`app_config:<app>:<file>`), e.g. VS Code's `settings.json`;
-//! - light or dark mode, everywhere (`look:dark-mode`);
+//! - light or dark mode, the wallpaper, the accent color and the idle time before the
+//!   screen locks, everywhere (`look:dark-mode`, `look:wallpaper`, `look:accent-color`,
+//!   `look:idle-lock`);
 //! - OS settings that mean the same everywhere, like showing file extensions
 //!   (`setting:<id>`, see [`crate::settings`]);
 //! - Chrome extensions from the Web Store, everywhere (`extension:chrome:<id>`);
@@ -22,7 +24,7 @@
 //! - bookmarks of Chrome, Edge and Brave's main profile, everywhere (`bookmarks:<browser>`);
 //! - fonts the person installed, everywhere (`font:<file>`).
 //!
-//! Bookmarks and fonts carry `localPath` instead of their content: the agent reads the file
+//! Bookmarks, fonts and the wallpaper carry `localPath` instead of their content: the agent reads the file
 //! only when it's picked.
 
 use std::collections::BTreeMap;
@@ -193,6 +195,7 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
             sensitive: false,
         });
     }
+    out.extend(look(&report.look));
     let home = crate::home();
     let found: Vec<&CatalogApp> = found_apps.into_values().collect();
     let configs = home
@@ -441,6 +444,61 @@ pub fn bookmarks(
     out
 }
 
+/// The wallpaper (up to 8 MB, carried as a file), the accent color and the idle time
+/// before the screen locks, everywhere.
+pub fn look(look: &crate::look::Look) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    let mut push = |id: &str, value: Value, label: &str, detail: String| {
+        out.push(Candidate {
+            item: item(id.into(), Category::Look, Scope::Everywhere, value),
+            label: label.into(),
+            group: "Look".into(),
+            detail: Some(detail),
+            synced: false,
+            sensitive: false,
+        })
+    };
+    if let Some(path) = &look.wallpaper {
+        let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= 8 * 1024 * 1024);
+        if small {
+            let mut head = [0u8; 16];
+            let n = std::fs::File::open(path)
+                .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+                .unwrap_or(0);
+            let file = crate::look::wallpaper_file_name(path, &head[..n]);
+            push(
+                "look:wallpaper",
+                json!({ "file": file, "localPath": path }),
+                "Wallpaper",
+                file.clone(),
+            );
+        }
+    }
+    if let Some(accent) = &look.accent {
+        let mut shown = accent.clone();
+        shown[..1].make_ascii_uppercase();
+        push(
+            "look:accent-color",
+            json!({ "accent": accent }),
+            "Accent color",
+            shown,
+        );
+    }
+    if let Some(minutes) = look.idle_minutes {
+        push(
+            "look:idle-lock",
+            json!({ "minutes": minutes }),
+            "Lock the screen after",
+            if minutes == 0 {
+                "Never".into()
+            } else {
+                format!("{minutes} min")
+            },
+        );
+    }
+    out
+}
+
 /// Fonts that can be installed per user elsewhere.
 pub fn fonts(report: &ScanReport) -> Vec<Candidate> {
     const EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "otc"];
@@ -613,6 +671,8 @@ mod tests {
             look: Look {
                 dark_mode: Some(true),
                 wallpaper: None,
+                accent: Some("purple".into()),
+                idle_minutes: Some(5),
             },
             dev: DevSetup::default(),
         }
@@ -627,6 +687,8 @@ mod tests {
             ids,
             [
                 "look:dark-mode",
+                "look:accent-color",
+                "look:idle-lock",
                 "app:python",
                 "app:vscode",
                 "extension:chrome:cjpalhdlnbpafiamejdnhcphjbkeiagm"
@@ -634,8 +696,10 @@ mod tests {
         );
         assert_eq!(got[0].item.value["dark"], true);
         assert_eq!(got[0].item.scope, Scope::Everywhere);
-        assert_eq!(got[2].item.scope, Scope::Everywhere);
-        assert_eq!(got[3].item.category, Category::Extension);
+        assert_eq!(got[1].detail.as_deref(), Some("Purple"));
+        assert_eq!(got[2].item.value["minutes"], 5);
+        assert_eq!(got[4].item.scope, Scope::Everywhere);
+        assert_eq!(got[5].item.category, Category::Extension);
     }
 
     #[test]

@@ -182,6 +182,9 @@ export function itemName(item: SyncItem): string {
     const words = item.id.slice("setting:".length).replace(/-/g, " ");
     return `${words[0]?.toUpperCase()}${words.slice(1)}`;
   }
+  if (item.id === "look:wallpaper") return "Wallpaper";
+  if (item.id === "look:accent-color") return "Accent color";
+  if (item.id === "look:idle-lock") return "Lock the screen after";
   if (typeof item.value.path === "string") return item.value.path;
   if (typeof item.value.file === "string") return item.value.file;
   if (typeof item.value.browser === "string" && item.id.startsWith("bookmarks:")) {
@@ -198,6 +201,8 @@ function describe(item: SyncItem | null): string {
   if (item.deleted) return "Removed";
   const v = item.value;
   if (typeof v.dark === "boolean") return v.dark ? "Dark mode" : "Light mode";
+  if (typeof v.accent === "string") return `${v.accent[0]?.toUpperCase()}${v.accent.slice(1)}`;
+  if (typeof v.minutes === "number") return v.minutes === 0 ? "Never" : `${v.minutes} min`;
   if (typeof v.enabled === "boolean") return v.enabled ? "On" : "Off";
   if (typeof v.on === "boolean") return v.on ? "On" : "Off";
   if (typeof v.game === "string") {

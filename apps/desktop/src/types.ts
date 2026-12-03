@@ -31,7 +31,12 @@ export interface ScanReport {
   browsers: BrowserProfile[];
   steam: { root: string; games: SteamGame[] } | null;
   fonts: Font[];
-  look: { darkMode: boolean | null; wallpaper: string | null };
+  look: {
+    darkMode: boolean | null;
+    wallpaper: string | null;
+    accent: string | null;
+    idleMinutes: number | null;
+  };
   settings: { id: string; on: boolean }[];
   saves: { game: string; name: string; path: string; files: number; sizeBytes: number }[];
   dev: {
