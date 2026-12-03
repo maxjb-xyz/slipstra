@@ -148,11 +148,14 @@ export interface ShareCandidate {
     | "Bookmarks"
     | "Fonts"
     | "Dotfiles"
+    | "Folders"
     | "SSH keys";
   detail?: string;
   synced: boolean;
   /** SSH keys: only synced when ticked one by one. */
   sensitive?: boolean;
+  /** Apps: each OS it installs on, or the app installed there instead. */
+  runsOn?: { os: "macos" | "windows" | "linux"; instead?: string }[];
 }
 
 export interface ClipboardState {

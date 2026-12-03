@@ -6,6 +6,7 @@ pub mod desktop;
 pub mod dev_tool;
 pub mod extension;
 pub mod file;
+pub mod folder;
 pub mod font;
 pub mod game_save;
 pub mod look;
@@ -41,6 +42,13 @@ pub fn builtin(
         Box::new(app_config::AppConfigs::new(os, catalog.clone(), files())),
         Box::new(dev_tool::DevTools::new(os, shell.clone())),
         Box::new(ssh_key::SshKeys::new(files())),
+        Box::new(folder::Folders::new(
+            files(),
+            chunks
+                .parent()
+                .and_then(|p| p.parent())
+                .map(|d| d.join("folders")),
+        )),
         Box::new(files()),
         Box::new(font::Fonts::new(os, shell.clone(), files())),
         Box::new(bookmarks::Bookmarks::new(os, shell.clone(), files())),

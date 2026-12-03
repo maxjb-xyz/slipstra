@@ -3,7 +3,7 @@ import { CircleCheck, Download, RefreshCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import type { Shared } from "../App";
 import type { AppUpdate, TimelineEntry } from "../types";
-import { AppIcon, Card, Empty, Icon, Status, TopBar } from "../ui";
+import { AppIcon, Card, Empty, Icon, SkeletonRows, Status, TopBar } from "../ui";
 
 /** Updates for the person's apps. Each one checks the app still opens and goes back if not. */
 export function Updates({ shared }: { shared: Shared }) {
@@ -59,12 +59,10 @@ export function Updates({ shared }: { shared: Shared }) {
       <div className="page">
         <Card title="App updates" count={updates?.length}>
           {updates === null ? (
-            <Empty>
-              <span className="hint-line center">
-                <span className="spinner" />
-                Asking your package managers…
-              </span>
-            </Empty>
+            <>
+              <div className="card-note">Asking your package managers…</div>
+              <SkeletonRows rows={5} />
+            </>
           ) : updates.length === 0 && Object.keys(results).length === 0 ? (
             <Empty icon={CircleCheck} title="Your apps are up to date">
               Slipstra checks Homebrew, winget and your other package managers for you.

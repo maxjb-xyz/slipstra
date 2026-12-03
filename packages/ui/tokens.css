@@ -1,25 +1,38 @@
-/* Slipstra design tokens: near-black surfaces, hairline borders, dense tables, small bordered
-   controls and one blue primary action. Dark only. */
+/* Slipstra design tokens: layered graphite surfaces (window, content panel, cards), soft
+   separators instead of borders, rounded controls and one blue primary action. Dark only. */
 :root {
-  --sl-bg: #000000;
-  --sl-sidebar: #0a0a0a;
-  --sl-surface: #0b0b0b;
-  --sl-raised: #141414;
-  --sl-hover: rgba(255, 255, 255, 0.04);
-  --sl-active: rgba(255, 255, 255, 0.07);
-  --sl-hairline: rgba(255, 255, 255, 0.1);
-  --sl-hairline-soft: rgba(255, 255, 255, 0.07);
-  --sl-text: #ededed;
-  --sl-text-secondary: #8f8f8f;
-  --sl-text-faint: #5f5f5f;
-  --sl-accent: #2563eb;
-  --sl-accent-text: #6b9bff;
-  --sl-ok: #22c55e;
-  --sl-warn: #f59e0b;
-  --sl-danger: #ef4444;
-  --sl-radius-panel: 8px;
-  --sl-radius-control: 6px;
-  --sl-font: "Inter", ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
-  --sl-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+  /* The window behind everything; the sidebar sits on it. */
+  --sl-bg: #0c0c0e;
+  --sl-sidebar: #0c0c0e;
+  /* The rounded content panel beside the sidebar. */
+  --sl-panel: #141417;
+  /* Cards on the panel, and things raised above cards. */
+  --sl-surface: #1b1b1f;
+  --sl-raised: #25252a;
+  --sl-hover: rgba(255, 255, 255, 0.055);
+  --sl-active: rgba(255, 255, 255, 0.09);
+  --sl-pressed: rgba(255, 255, 255, 0.12);
+  --sl-hairline: rgba(255, 255, 255, 0.08);
+  --sl-hairline-soft: rgba(255, 255, 255, 0.05);
+  --sl-text: #f1f1f3;
+  --sl-text-secondary: #a0a0a8;
+  --sl-text-faint: #66666e;
+  --sl-accent: #3a6df0;
+  --sl-accent-hover: #4b7bf5;
+  --sl-accent-text: #8eabff;
+  --sl-accent-soft: rgba(58, 109, 240, 0.16);
+  --sl-ok: #2fbf71;
+  --sl-warn: #f0a531;
+  --sl-danger: #f0524f;
+  --sl-radius-panel: 12px;
+  --sl-radius-control: 8px;
+  --sl-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --sl-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --sl-spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+  /* The system's own UI font first, so the app reads like the OS around it. */
+  --sl-font:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI",
+    system-ui, "Inter", "Cantarell", "Noto Sans", sans-serif;
+  --sl-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, monospace;
   color-scheme: dark;
 }

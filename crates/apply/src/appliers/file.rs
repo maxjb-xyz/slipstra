@@ -27,8 +27,11 @@ pub const CHUNK_SIZE: usize = 4 * 1024 * 1024;
 /// The R2 blob kind for file chunks.
 pub const BLOB_KIND: &str = "file";
 
-/// The chunk ids a file item needs, in order.
+/// The chunk ids a file item needs, in order (for a folder, every file's).
 pub fn chunk_ids(item: &Item) -> Vec<&str> {
+    if item.id.starts_with(super::folder::PREFIX) {
+        return super::folder::folder_chunk_ids(item);
+    }
     item.value
         .get("chunks")
         .and_then(Value::as_array)

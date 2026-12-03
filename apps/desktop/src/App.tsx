@@ -141,6 +141,8 @@ function Shell() {
     Devices: waiting ? "A computer is waiting for approval" : undefined,
   };
 
+  useShortcuts(setPage);
+
   // The Move on a new computer takes the whole window, like an installer.
   if (page === "Move" && moveHere && move.overview) {
     return (
@@ -156,12 +158,13 @@ function Shell() {
           <Logo size={22} />
           Slipstra
         </div>
-        {NAV.map((n) => (
+        {NAV.map((n, i) => (
           <NavItem
             key={n.page}
             icon={n.icon}
             active={page === n.page}
             onClick={() => setPage(n.page)}
+            shortcut={`${modKey()}${i + 1}`}
           >
             {n.page}
             {dots[n.page] ? (
@@ -176,6 +179,7 @@ function Shell() {
           icon={SettingsIcon}
           active={page === "Settings"}
           onClick={() => setPage("Settings")}
+          shortcut={`${modKey()},`}
         >
           Settings
         </NavItem>
@@ -188,7 +192,9 @@ function Shell() {
             Slipstra again to restart it.
           </div>
         )}
-        <Route page={page} go={setPage} shared={shared} moveHere={moveHere} />
+        <div className="route" key={page}>
+          <Route page={page} go={setPage} shared={shared} moveHere={moveHere} />
+        </div>
       </div>
     </div>
   );
@@ -231,15 +237,61 @@ function Route({
   }
 }
 
+/** "⌘" on a Mac, "Ctrl+" elsewhere, for showing shortcuts. */
+function modKey(): string {
+  return isMac() ? "⌘" : "Ctrl+";
+}
+
+/**
+ * Keyboard shortcuts, like a native app's menu: ⌘1–⌘7 (Ctrl elsewhere) for the pages in
+ * order, ⌘, for Settings, ⌘F to filter the page's list. The browser's own reload, find and
+ * context menu are kept out of the way, so the window never behaves like a web page.
+ */
+function useShortcuts(go: (p: Page) => void) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = isMac() ? e.metaKey : e.ctrlKey;
+      if (!mod || e.altKey) return;
+      const n = Number(e.key);
+      const target = NAV[n - 1];
+      if (n >= 1 && target) {
+        e.preventDefault();
+        go(target.page);
+      } else if (e.key === ",") {
+        e.preventDefault();
+        go("Settings");
+      } else if (e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        document.querySelector<HTMLInputElement>(".search input")?.focus();
+      } else if (e.key.toLowerCase() === "r" || e.key.toLowerCase() === "p") {
+        e.preventDefault();
+      }
+    };
+    const onMenu = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      // Text you can edit or copy keeps its menu.
+      if (!t.closest("input, textarea, .code, .clip-text, .mono, .fingerprint")) e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("contextmenu", onMenu);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("contextmenu", onMenu);
+    };
+  }, [go]);
+}
+
 function NavItem({
   icon,
   active,
   onClick,
+  shortcut,
   children,
 }: {
   icon: LucideIcon;
   active: boolean;
   onClick: () => void;
+  shortcut?: string;
   children: ReactNode;
 }) {
   return (
@@ -247,6 +299,8 @@ function NavItem({
       type="button"
       className={active ? "nav-item active" : "nav-item"}
       aria-current={active ? "page" : undefined}
+      aria-keyshortcuts={shortcut}
+      title={shortcut}
       onClick={onClick}
     >
       <Icon icon={icon} />
