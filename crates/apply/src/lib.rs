@@ -67,6 +67,12 @@ pub trait Applier: Send + Sync {
     fn remove(&self, item: &Item) -> Result<()>;
     /// Put back the state `capture` saw.
     fn restore(&self, item: &Item, before: &Value) -> Result<()>;
+    /// Whether adding `item` here would change nothing because this computer has it
+    /// already (an app installed by hand, not by its package manager). Such an item is
+    /// recorded as applied without a step, so nothing runs and the Timeline stays quiet.
+    fn already_here(&self, _item: &Item) -> bool {
+        false
+    }
 }
 
 /// One line of a dry run.
@@ -170,8 +176,14 @@ impl Engine {
         Ok(self
             .steps(desired, ctx)?
             .iter()
+            .filter(|(action, item)| !self.already_here(action, item))
             .map(|(action, item)| self.plan_step(action, item))
             .collect())
+    }
+
+    /// Whether this step adds something the computer has already.
+    fn already_here(&self, action: &Action, item: &Item) -> bool {
+        *action == Action::Add && self.applier_for(item).is_some_and(|a| a.already_here(item))
     }
 
     /// Apply `desired` to this computer. All-or-nothing: on the first failure every step
@@ -189,7 +201,6 @@ impl Engine {
         opts: &ApplyOptions,
     ) -> Result<Entry> {
         let steps = self.steps(desired, ctx)?;
-        let total = steps.len();
         let mut applied: BTreeMap<String, Item> = self
             .timeline
             .applied()?
@@ -199,6 +210,14 @@ impl Engine {
         let applied_before: Vec<Item> = applied.values().cloned().collect();
         let mut records: Vec<StepRecord> = Vec::new();
         let mut error = None;
+        // Things this computer has already are recorded as applied, with no step.
+        let (here, steps): (Vec<_>, Vec<_>) = steps
+            .into_iter()
+            .partition(|(action, item)| self.already_here(action, item));
+        let total = steps.len();
+        for (_, item) in here {
+            applied.insert(item.id.clone(), item);
+        }
 
         for (n, (action, item)) in steps.into_iter().enumerate() {
             if let Some(progress) = &opts.progress {
@@ -290,6 +309,10 @@ impl Engine {
         {
             // Nothing changed (nothing to do, or nothing that can happen here, which sync tries
             // again every time): return an entry for the caller but keep it out of the Timeline.
+            // Things found here already still count as applied.
+            if applied.len() != applied_before.len() {
+                self.timeline.set_applied(applied.into_values().collect())?;
+            }
             return Ok(Entry::new(
                 0,
                 EntryKind::Applied,

@@ -195,7 +195,16 @@ pub struct Packages {
     /// The data folder, which holds the matches the person checked
     /// (see [`slipstra_catalog::remote::confirmed`]).
     data_dir: Option<std::path::PathBuf>,
+    /// Ids of the catalog apps found on this computer however they were installed (an
+    /// `.app` in Applications, a menu entry, an Apps & features entry), so an app that's
+    /// here already is never installed again by a package manager that didn't install it.
+    found: Option<FoundApps>,
+    /// The last list `found` gave, reused for a few seconds within one apply.
+    found_cache: std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>>,
 }
+
+/// Lists the catalog apps found on this computer.
+pub type FoundApps = Arc<dyn Fn(&BTreeMap<String, CatalogApp>) -> Vec<String> + Send + Sync>;
 
 /// A generated match that waits for the person to say it's the right app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,6 +226,37 @@ impl Packages {
             home: None,
             flatpak_ready: std::sync::Mutex::new(false),
             data_dir: None,
+            found: None,
+            found_cache: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Look for apps installed by hand with `found` before asking the package manager.
+    pub fn with_found(mut self, found: FoundApps) -> Self {
+        self.found = Some(found);
+        self
+    }
+
+    /// Whether the app this item installs here is on this computer already, by any route.
+    pub fn here_already(&self, item: &Item) -> bool {
+        match self.target(item) {
+            Ok(app) => self.found_ids().contains(&app.id),
+            Err(_) => false,
+        }
+    }
+
+    fn found_ids(&self) -> Vec<String> {
+        let Some(found) = &self.found else {
+            return vec![];
+        };
+        let mut cache = self.found_cache.lock().unwrap_or_else(|p| p.into_inner());
+        match &*cache {
+            Some((at, ids)) if at.elapsed() < std::time::Duration::from_secs(5) => ids.clone(),
+            _ => {
+                let ids = found(&self.catalog);
+                *cache = Some((std::time::Instant::now(), ids.clone()));
+                ids
+            }
         }
     }
 
@@ -631,7 +671,15 @@ impl Applier for Packages {
         Ok(())
     }
 
+    fn already_here(&self, item: &Item) -> bool {
+        self.here_already(item)
+    }
+
     fn capture(&self, item: &Item) -> Result<Value> {
+        if self.here_already(item) {
+            // Never undone by uninstalling: Slipstra didn't install it.
+            return Ok(json!({ "installed": true }));
+        }
         match self.choose(item) {
             Ok((m, pkg)) => Ok(json!({ "installed": self.installed(m, &pkg)? })),
             // Removal of an app with no package here needs no snapshot.
@@ -641,7 +689,7 @@ impl Applier for Packages {
 
     fn apply(&self, item: &Item) -> Result<()> {
         let (m, pkg) = self.resolved(item)?;
-        if self.installed(m, &pkg)? {
+        if self.here_already(item) || self.installed(m, &pkg)? {
             return Ok(());
         }
         self.change(item, m, &pkg, true)?;

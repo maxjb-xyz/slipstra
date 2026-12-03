@@ -10,6 +10,7 @@ mod helper;
 mod launch;
 mod moving;
 mod saves;
+mod scans;
 mod service;
 mod sync;
 mod wifi;
@@ -92,6 +93,8 @@ async fn run() -> anyhow::Result<()> {
         )
         .init();
 
+    raise_open_file_limit();
+
     // Find Homebrew, cargo, npm and Flatpak even though a login service starts with a
     // bare PATH. Set before anything runs a command.
     let path = slipstra_apply::paths::with_tool_dirs(
@@ -117,12 +120,21 @@ async fn run() -> anyhow::Result<()> {
         data_dir: data_dir.clone(),
         sync: tokio::sync::Mutex::new(None),
         engine: Mutex::new(engine),
+        timeline: slipstra_apply::Timeline::open(&data_dir)?,
+        scans: scans::Cache::default(),
         ctx,
         account,
         clip: clipboard::Handle::new(&data_dir),
         moving: Mutex::new(moving::Progress::default()),
         draining: std::sync::atomic::AtomicBool::new(false),
         changes: tokio::sync::watch::channel(0).0,
+    });
+    // Scan once now, so My Setup has something to show the moment it opens.
+    tokio::spawn({
+        let state = state.clone();
+        async move {
+            let _ = scans::refresh(&state).await;
+        }
     });
     clipboard::spawn(state.clone());
     saves::spawn(state.clone());
@@ -172,11 +184,47 @@ async fn run() -> anyhow::Result<()> {
                         }
                     });
                 }
-                Err(e) => warn!(error = %e, "accept failed"),
+                Err(e) => {
+                    // Out of file handles, say: wait instead of spinning on the error.
+                    warn!(error = %e, "accept failed");
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
             },
             _ = &mut shutdown => {
                 info!("shutting down");
                 return Ok(());
+            }
+        }
+    }
+}
+
+/// A login service on macOS may keep only 256 files open at once, which a sync with
+/// several downloads and package-manager runs can reach. Raise it to what the system allows.
+fn raise_open_file_limit() {
+    #[cfg(unix)]
+    {
+        // SAFETY: getrlimit/setrlimit only read and write the struct we pass.
+        unsafe {
+            let mut lim = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) != 0 {
+                return;
+            }
+            // macOS refuses more than OPEN_MAX for the soft limit even when the hard
+            // limit says "unlimited".
+            let want: libc::rlim_t = if cfg!(target_os = "macos") {
+                10240
+            } else {
+                65536
+            };
+            let target = want.min(lim.rlim_max);
+            if lim.rlim_cur < target {
+                lim.rlim_cur = target;
+                if libc::setrlimit(libc::RLIMIT_NOFILE, &lim) != 0 {
+                    warn!("couldn't raise the open file limit");
+                }
             }
         }
     }
@@ -211,6 +259,12 @@ pub struct State {
     sync: tokio::sync::Mutex<Option<sync::Runtime>>,
     /// One apply, undo or plan at a time.
     pub engine: Mutex<Engine>,
+    /// The Timeline, for reading without waiting on the engine: an apply can hold the
+    /// engine for minutes while apps install. Its files are replaced whole, so reads are
+    /// safe while an apply writes.
+    pub timeline: slipstra_apply::Timeline,
+    /// The last scan of this computer.
+    pub scans: scans::Cache,
     pub ctx: DeviceContext,
     pub account: Account,
     pub clip: clipboard::Handle,
@@ -374,9 +428,9 @@ async fn handle_inner(req: Request, state: Arc<State>) -> Response {
             sync: sync::tray_state(&state).await,
             uptime_secs: state.started.elapsed().as_secs(),
         },
-        Request::Scan => match tokio::task::spawn_blocking(slipstra_scan::scan).await {
+        Request::Scan => match scans::get(&state).await {
             Ok(report) => Response::Scan {
-                report: serde_json::to_value(report).unwrap_or_default(),
+                report: serde_json::to_value(&*report).unwrap_or_default(),
             },
             Err(e) => error(e),
         },
@@ -399,14 +453,17 @@ async fn handle_inner(req: Request, state: Arc<State>) -> Response {
             .await
         }
         Request::Timeline { limit } => {
-            with_engine(state, move |e, _| {
-                let mut entries = e.timeline().list()?;
-                entries.truncate(limit.unwrap_or(usize::MAX));
-                Ok(Response::Timeline {
-                    entries: to_value(&entries),
-                })
-            })
-            .await
+            let s = state.clone();
+            match tokio::task::spawn_blocking(move || s.timeline.list()).await {
+                Ok(Ok(mut entries)) => {
+                    entries.truncate(limit.unwrap_or(usize::MAX));
+                    Response::Timeline {
+                        entries: to_value(&entries),
+                    }
+                }
+                Ok(Err(e)) => error(e),
+                Err(e) => error(e),
+            }
         }
         Request::SignInStart { api_url, email } => {
             match Account::start_sign_in(&api_url, &email).await {
@@ -546,7 +603,7 @@ async fn handle_inner(req: Request, state: Arc<State>) -> Response {
             package,
         } => ok(moving::confirm_match(&state, &app, &manager, &package)),
         Request::Share => {
-            let report = match tokio::task::spawn_blocking(slipstra_scan::scan).await {
+            let report = match scans::get(&state).await {
                 Ok(r) => r,
                 Err(e) => return error(e),
             };

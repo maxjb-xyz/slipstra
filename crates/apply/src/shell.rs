@@ -68,11 +68,20 @@ pub trait Shell: Send + Sync {
         if out.success {
             Ok(out.stdout)
         } else {
-            let detail = if out.stderr.trim().is_empty() {
+            let text = if out.stderr.trim().is_empty() {
                 out.stdout.trim()
             } else {
                 out.stderr.trim()
             };
+            // Lead with the tool's own error line, not its progress chatter
+            // ("==> Auto-updating Homebrew..." comes before Homebrew's "Error: ...").
+            let detail = text
+                .lines()
+                .find(|l| {
+                    l.trim_start().starts_with("Error:") || l.trim_start().starts_with("error:")
+                })
+                .map(str::trim)
+                .unwrap_or(text);
             Err(crate::failed(format!(
                 "{program} {}: {detail}",
                 args.join(" ")

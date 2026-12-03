@@ -195,8 +195,7 @@ fn default_browser(state: &State) -> DefaultBrowser {
 pub fn tasks(state: &State) -> Vec<Task> {
     let saved = load(&state.data_dir);
     let (entry, applied) = {
-        let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
-        let t = engine.timeline();
+        let t = &state.timeline;
         let entry = saved
             .entry
             .as_deref()

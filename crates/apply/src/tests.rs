@@ -1958,3 +1958,63 @@ fn wifi_joins_new_networks_keeps_known_ones_and_undoes() {
         "this computer has no Wi-Fi"
     );
 }
+
+/// Apps installed by hand (an `.app` dragged to Applications, an installer from the
+/// website) aren't Homebrew's or winget's, so asking the package manager says "missing".
+/// They must be recorded as here, never installed again.
+#[test]
+fn apps_installed_by_hand_are_never_installed_again() {
+    let f = fixture();
+    let shell = Arc::new(FakeShell::default());
+    // Homebrew doesn't know these: they came from the apps' own downloads.
+    shell.answer("brew list --cask visual-studio-code", false, "");
+    shell.answer("brew list --cask firefox", false, "");
+    let packages = Packages::new(Os::Macos, shell.clone(), catalog())
+        .with_found(Arc::new(|_| vec!["vscode".to_string()]));
+    let vscode = item("app:vscode", Category::App, json!({}));
+    let firefox = item("app:firefox", Category::App, json!({}));
+    assert!(packages.here_already(&vscode));
+    assert!(!packages.here_already(&firefox));
+
+    let e = Engine::new(vec![Box::new(packages)], Timeline::open(&f.data).unwrap());
+    let desired = vec![vscode.clone()];
+    // Nothing to plan, nothing run, no Timeline entry; it counts as applied.
+    assert!(e.plan(&desired, &ctx()).unwrap().is_empty());
+    let entry = e.apply(&desired, &ctx(), "sync").unwrap();
+    assert!(entry.steps.is_empty());
+    assert!(e.timeline().list().unwrap().is_empty());
+    assert_eq!(e.timeline().applied().unwrap(), desired);
+    assert!(!shell.calls().iter().any(|c| c.starts_with("brew install")));
+
+    // An app that really is missing still installs.
+    let desired = vec![vscode, firefox];
+    let entry = e.apply(&desired, &ctx(), "sync").unwrap();
+    assert_eq!(entry.steps.len(), 1);
+    assert!(shell
+        .calls()
+        .contains(&"brew install --cask firefox".to_string()));
+    assert!(!shell
+        .calls()
+        .contains(&"brew install --cask visual-studio-code".to_string()));
+}
+
+#[test]
+fn command_errors_lead_with_the_tools_own_error_line() {
+    let shell = FakeShell::default();
+    shell.answers.lock().unwrap().insert(
+        "brew install --cask claude".into(),
+        Output {
+            success: false,
+            stdout: String::new(),
+            stderr: "==> Auto-updating Homebrew...\n==> Downloading\nError: It seems there is already an App at '/Applications/Claude.app'.".into(),
+        },
+    );
+    let err = shell
+        .run_ok("brew", &["install", "--cask", "claude"])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.ends_with("Error: It seems there is already an App at '/Applications/Claude.app'."),
+        "{err}"
+    );
+}

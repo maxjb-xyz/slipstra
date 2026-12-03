@@ -4018,6 +4018,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
+ "libc",
  "serde",
  "serde_json",
  "slipstra-account",

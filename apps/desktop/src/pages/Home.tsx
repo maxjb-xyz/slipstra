@@ -3,7 +3,7 @@ import { ArrowRight, ArrowRightLeft, History, Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { type Page, type Shared, syncedIds } from "../App";
 import type { TimelineEntry } from "../types";
-import { Card, Empty, Icon, Stat, Tag, TopBar, useAgentChange, when } from "../ui";
+import { Card, dayLabel, Empty, Icon, Stat, Tag, TopBar, useAgentChange, when } from "../ui";
 import { FinishUp } from "./Brief";
 import { Conflicts, DeviceTable, PendingApprovals } from "./Devices";
 import { entryDetails, entryTitle, Source } from "./Timeline";
@@ -90,8 +90,8 @@ export function Home({
           />
           <Stat
             label="Last change"
-            value={latest ? when(latest.atMillis) : "None yet"}
-            sub={latest ? entryDetails(latest) : "Changes Slipstra makes show here"}
+            value={latest ? shortWhen(latest.atMillis) : "None yet"}
+            sub={latest ? lastChangeSub(latest) : "Changes Slipstra makes show here"}
             onClick={() => go("Timeline")}
           />
           <Stat
@@ -201,4 +201,20 @@ function kindSummary(kinds: Set<string>): string {
   if (!names.length) return "Nothing yet. Pick what to sync in My Setup";
   const s = names.slice(0, 4).join(", ");
   return `${s[0]?.toUpperCase()}${s.slice(1)}`;
+}
+
+/** A time short enough for a stat: "6:05 AM" today, else "Yesterday" or "Nov 29". */
+function shortWhen(millis: number, now = new Date()): string {
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (millis >= day) return when(millis, now);
+  if (millis >= day - 86_400_000) return dayLabel(millis, now);
+  return new Date(millis).toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+/** The change itself, after its time when the stat shows only the day. */
+function lastChangeSub(e: TimelineEntry, now = new Date()): string {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (e.atMillis >= today) return entryDetails(e);
+  const time = new Date(e.atMillis).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return `${time} · ${entryDetails(e)}`;
 }
