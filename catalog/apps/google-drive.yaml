@@ -3,3 +3,4 @@ name: Google Drive
 packages:
   winget: Google.GoogleDrive
   brew_cask: google-drive
+sign_in: Sign in so your Google Drive files download

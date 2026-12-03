@@ -4,3 +4,4 @@ packages:
   winget: HeroicGamesLauncher.HeroicGamesLauncher
   brew_cask: heroic
   flatpak: com.heroicgameslauncher.hgl
+sign_in: Sign in to your Epic, GOG and Amazon accounts

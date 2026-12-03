@@ -1725,3 +1725,178 @@ fn folders_copy_new_files_keep_local_edits_and_undo() {
     assert!(a.check(&Action::Add, &bad).is_err());
     assert_eq!(conflict_name("README", "PC"), "README (from PC)");
 }
+
+#[test]
+fn touchpad_settings_skip_without_a_touchpad_and_carry_numbers() {
+    use crate::appliers::settings::Settings;
+    let shell = Arc::new(FakeShell::default());
+    let tap = item(
+        "setting:tap-to-click",
+        Category::Setting,
+        json!({ "on": true }),
+    );
+    let none = Settings::new(Os::Linux, shell.clone()).with_touchpad(|| Some(false));
+    assert_eq!(
+        none.check(&Action::Add, &tap).unwrap_err(),
+        "this computer has no touchpad"
+    );
+    // macOS and Windows can't tell; the setting is written anyway.
+    let mac = Settings::new(Os::Macos, shell.clone()).with_touchpad(|| None);
+    assert!(mac.check(&Action::Add, &tap).is_ok());
+
+    let speed = |v: &str| {
+        item(
+            "setting:touchpad-speed",
+            Category::Setting,
+            json!({ "value": v }),
+        )
+    };
+    let linux = Settings::new(Os::Linux, shell.clone()).with_touchpad(|| Some(true));
+    assert_eq!(
+        linux.describe(&Action::Add, &speed("0.25")),
+        "set \"Touchpad speed\" to 0.25"
+    );
+    linux.apply(&speed("0.25")).unwrap();
+    mac.apply(&speed("1.5")).unwrap();
+    assert!(linux.check(&Action::Add, &speed("fast; rm -rf")).is_err());
+    let calls = shell.calls();
+    assert!(
+        calls.contains(&"gsettings set org.gnome.desktop.peripherals.touchpad speed 0.25".into())
+    );
+    assert!(calls
+        .contains(&"defaults write NSGlobalDomain com.apple.trackpad.scaling -float 1.5".into()));
+}
+
+#[test]
+fn default_browser_sets_on_linux_and_asks_elsewhere() {
+    use crate::appliers::default_browser::DefaultBrowser;
+    let home = tempfile::tempdir().unwrap();
+    let apps = home.path().join(".local/share/applications");
+    std::fs::create_dir_all(&apps).unwrap();
+    let browser = |key: &str| {
+        item(
+            "browser:default",
+            Category::Setting,
+            json!({ "browser": key }),
+        )
+    };
+
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        "xdg-settings get default-web-browser",
+        true,
+        "firefox.desktop",
+    );
+    let linux = DefaultBrowser::new(Os::Linux, shell.clone(), home.path().into());
+    // Waits until Chrome is installed.
+    assert_eq!(
+        linux.check(&Action::Add, &browser("chrome")).unwrap_err(),
+        "Chrome isn't installed here"
+    );
+    std::fs::write(apps.join("com.google.Chrome.desktop"), "").unwrap();
+    assert!(linux.check(&Action::Add, &browser("chrome")).is_ok());
+    assert_eq!(
+        linux.describe(&Action::Add, &browser("chrome")),
+        "make Chrome the default browser"
+    );
+    let before = linux.capture(&browser("chrome")).unwrap();
+    linux.apply(&browser("chrome")).unwrap();
+    linux.restore(&browser("chrome"), &before).unwrap();
+    assert_eq!(
+        shell.calls()[1..],
+        [
+            "xdg-settings set default-web-browser com.google.Chrome.desktop".to_string(),
+            "xdg-settings set default-web-browser firefox.desktop".to_string(),
+        ]
+    );
+    assert!(linux
+        .check(&Action::Add, &browser("safari"))
+        .unwrap_err()
+        .contains("isn't available"));
+
+    // Windows: nothing changes in the background; asking opens the browser's Settings page.
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        r"reg query HKLM\Software\RegisteredApplications",
+        true,
+        "    Google Chrome    REG_SZ    Software\\Clients\\StartMenuInternet\\Google Chrome\\Capabilities",
+    );
+    shell.answer(
+        r"reg query HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice /v ProgId",
+        true,
+        "    ProgId    REG_SZ    MSEdgeHTM",
+    );
+    let win = DefaultBrowser::new(Os::Windows, shell.clone(), home.path().into());
+    assert!(win.check(&Action::Add, &browser("chrome")).is_ok());
+    assert_eq!(
+        win.describe(&Action::Add, &browser("chrome")),
+        "ask you to make Chrome your default browser"
+    );
+    win.apply(&browser("chrome")).unwrap();
+    assert_eq!(win.current().unwrap().key, "edge");
+    win.ask(slipstra_scan::default_browser::find("chrome").unwrap())
+        .unwrap();
+    assert!(shell.calls().contains(
+        &"launch explorer.exe ms-settings:defaultapps?registeredAppMachine=Google%20Chrome".into()
+    ));
+    assert!(!shell.calls().iter().any(|c| c.starts_with("reg add")));
+}
+
+#[test]
+fn wifi_joins_new_networks_keeps_known_ones_and_undoes() {
+    use crate::appliers::wifi::Wifi;
+    let net = |ssid: &str, pw: Option<&str>| {
+        item(
+            &format!("wifi:{ssid}"),
+            Category::Wifi,
+            json!({ "ssid": ssid, "security": if pw.is_some() { "wpa-psk" } else { "open" }, "password": pw }),
+        )
+    };
+    let shell = Arc::new(FakeShell::default());
+    shell.answer(
+        "nmcli -t -f NAME,TYPE connection show",
+        true,
+        "Office:802-11-wireless\n",
+    );
+    let linux = Wifi::new(Os::Linux, shell.clone());
+    assert!(linux
+        .check(&Action::Add, &net("Home", Some("short")))
+        .is_err());
+    assert!(linux.check(&Action::Add, &net("Home", None)).is_ok());
+    let home = net("Home", Some("correct horse"));
+    assert_eq!(
+        linux.describe(&Action::Add, &home),
+        "join the Wi-Fi network Home automatically"
+    );
+    let before = linux.capture(&home).unwrap();
+    assert_eq!(before, json!({ "known": false }));
+    linux.apply(&home).unwrap();
+    // Known here already: left alone.
+    linux.apply(&net("Office", Some("different pw"))).unwrap();
+    shell.answer(
+        "nmcli -t -f NAME,TYPE connection show",
+        true,
+        "Office:802-11-wireless\nHome:802-11-wireless\n",
+    );
+    linux.restore(&home, &before).unwrap();
+    let calls: Vec<String> = shell
+        .calls()
+        .into_iter()
+        .filter(|c| !c.starts_with("nmcli -t"))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "nmcli connection add type wifi con-name Home ssid Home wifi-sec.key-mgmt wpa-psk wifi-sec.psk correct horse",
+            "nmcli connection delete id Home",
+        ]
+    );
+
+    // A Mac with no Wi-Fi.
+    let shell = Arc::new(FakeShell::default());
+    let mac = Wifi::new(Os::Macos, shell);
+    assert_eq!(
+        mac.check(&Action::Add, &home).unwrap_err(),
+        "this computer has no Wi-Fi"
+    );
+}

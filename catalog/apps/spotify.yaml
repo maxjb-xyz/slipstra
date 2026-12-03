@@ -4,3 +4,4 @@ packages:
   winget: Spotify.Spotify
   brew_cask: spotify
   flatpak: com.spotify.Client
+sign_in: Sign in to Spotify

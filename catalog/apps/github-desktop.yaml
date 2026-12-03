@@ -4,3 +4,4 @@ packages:
   winget: GitHub.GitHubDesktop
   brew_cask: github
   flatpak: io.github.shiftey.Desktop
+sign_in: Sign in to GitHub

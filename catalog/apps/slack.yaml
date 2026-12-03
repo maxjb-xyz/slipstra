@@ -4,3 +4,4 @@ packages:
   winget: SlackTechnologies.Slack
   brew_cask: slack
   flatpak: com.slack.Slack
+sign_in: Sign in to your workspaces

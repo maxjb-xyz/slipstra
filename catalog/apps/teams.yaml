@@ -3,3 +3,4 @@ name: Microsoft Teams
 packages:
   winget: Microsoft.Teams
   brew_cask: microsoft-teams
+sign_in: Sign in to Teams

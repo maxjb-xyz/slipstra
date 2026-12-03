@@ -4,3 +4,4 @@ packages:
   winget: Microsoft.Edge
   brew_cask: microsoft-edge
   flatpak: com.microsoft.Edge
+sign_in: Sign in to Edge to get your passwords and history

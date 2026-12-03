@@ -35,6 +35,12 @@ configs: # settings files that mean the same on every OS
       - .var/app/com.visualstudio.code/config/Code/User/settings.json
 ```
 
+Apps that need the person's account after installing say what to do, for the brief shown after a Move (sign-ins never travel):
+
+```yaml
+sign_in: Sign in to Discord # or "Link it from Signal on your phone"
+```
+
 ## Game saves
 
 `games/` lists games whose saves Slipstra can carry between computers, for saves no cloud keeps:

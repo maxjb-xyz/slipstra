@@ -100,6 +100,11 @@ pub struct CatalogApp {
     /// Settings files that carry across computers.
     #[serde(default)]
     pub configs: Vec<ConfigFile>,
+    /// What the person still has to do after the app installs on a new computer, when it
+    /// needs their account: "Sign in to your account", "Link it from Signal on your phone".
+    /// Sign-ins never travel; the post-Move brief lists these with a button to open the app.
+    #[serde(default)]
+    pub sign_in: Option<String>,
 }
 
 impl CatalogApp {

@@ -132,6 +132,23 @@ pub enum Request {
         id: String,
         use_other: bool,
     },
+    /// What's left to do here after a Move: sign-ins, the default browser, failed steps.
+    Brief,
+    /// A brief task's button: open the app, or bring up the default browser prompt.
+    BriefAct {
+        id: String,
+    },
+    /// Mark a brief task done (or not); with no id, close the Move's list.
+    BriefMark {
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default = "yes")]
+        done: bool,
+    },
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,6 +219,10 @@ pub enum Response {
     /// `{ stage, progress, steps, choices }`, see the agent's `moving` module.
     Move {
         overview: serde_json::Value,
+    },
+    /// `{ tasks, open }`, see the agent's `brief` module.
+    Brief {
+        brief: serde_json::Value,
     },
     /// `slipstra_scan::share::Candidate` list.
     Share {

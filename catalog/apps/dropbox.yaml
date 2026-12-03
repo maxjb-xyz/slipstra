@@ -4,3 +4,4 @@ packages:
   winget: Dropbox.Dropbox
   brew_cask: dropbox
   flatpak: com.dropbox.Client
+sign_in: Sign in so your Dropbox files download

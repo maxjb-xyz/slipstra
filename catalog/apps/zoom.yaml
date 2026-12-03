@@ -5,3 +5,4 @@ packages:
   winget: Zoom.Zoom
   brew_cask: zoom
   flatpak: us.zoom.Zoom
+sign_in: Sign in to Zoom

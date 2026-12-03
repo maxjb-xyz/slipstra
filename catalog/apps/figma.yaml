@@ -3,3 +3,4 @@ name: Figma
 packages:
   winget: Figma.Figma
   brew_cask: figma
+sign_in: Sign in to Figma

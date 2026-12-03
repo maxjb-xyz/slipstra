@@ -3,3 +3,4 @@ name: Claude
 packages:
   winget: Anthropic.Claude
   brew_cask: claude
+sign_in: Sign in to Claude

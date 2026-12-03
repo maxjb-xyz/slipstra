@@ -1,5 +1,6 @@
 //! OS settings that mean the same everywhere, like showing file extensions. Item
-//! `setting:<id>`, value `{ "on": true }`. The table of settings and where each OS keeps
+//! `setting:<id>`, value `{ "on": true }`, or `{ "value": "1.5" }` for a number like the
+//! touchpad's speed (only synced between computers on the same OS). The table of settings and where each OS keeps
 //! them is in `slipstra_scan::settings`, shared with the scan.
 //!
 //! Removing the item leaves the setting as it is. Undo puts back each value as it was, or
@@ -18,11 +19,29 @@ use crate::{failed, Applier, Result};
 pub struct Settings {
     os: Os,
     shell: Arc<dyn Shell>,
+    /// Whether this computer has a touchpad, when that can be told.
+    touchpad: fn() -> Option<bool>,
+}
+
+/// What a setting is set to.
+enum Wanted {
+    On(bool),
+    Number(String),
 }
 
 impl Settings {
     pub fn new(os: Os, shell: Arc<dyn Shell>) -> Self {
-        Self { os, shell }
+        Self {
+            os,
+            shell,
+            touchpad: slipstra_scan::settings::has_touchpad,
+        }
+    }
+
+    /// For tests: say whether there's a touchpad.
+    pub fn with_touchpad(mut self, touchpad: fn() -> Option<bool>) -> Self {
+        self.touchpad = touchpad;
+        self
     }
 
     fn setting(item: &Item) -> std::result::Result<&'static Setting, String> {
@@ -38,10 +57,20 @@ impl Settings {
         Ok(writes)
     }
 
-    fn wanted(item: &Item) -> std::result::Result<bool, String> {
+    fn wanted(item: &Item) -> std::result::Result<Wanted, String> {
+        if Self::setting(item).is_ok_and(|s| s.number) {
+            return item
+                .value
+                .get("value")
+                .and_then(Value::as_str)
+                .and_then(slipstra_scan::settings::number)
+                .map(Wanted::Number)
+                .ok_or_else(|| format!("{} needs a number \"value\"", item.id));
+        }
         item.value
             .get("on")
             .and_then(Value::as_bool)
+            .map(Wanted::On)
             .ok_or_else(|| format!("{} needs a true/false \"on\" value", item.id))
     }
 
@@ -79,8 +108,9 @@ impl Applier for Settings {
         let label = Self::setting(item).map_or_else(|_| item.id.clone(), |s| s.label.to_string());
         match (action, Self::wanted(item)) {
             (Action::Remove, _) => format!("stop syncing \"{label}\" (left as it is)"),
-            (_, Ok(true)) => format!("turn on \"{label}\""),
-            (_, Ok(false)) => format!("turn off \"{label}\""),
+            (_, Ok(Wanted::On(true))) => format!("turn on \"{label}\""),
+            (_, Ok(Wanted::On(false))) => format!("turn off \"{label}\""),
+            (_, Ok(Wanted::Number(n))) => format!("set \"{label}\" to {n}"),
             (_, Err(_)) => format!("set \"{label}\""),
         }
     }
@@ -91,6 +121,9 @@ impl Applier for Settings {
         }
         self.writes(item)?;
         Self::wanted(item)?;
+        if Self::setting(item)?.touchpad && (self.touchpad)() == Some(false) {
+            return Err("this computer has no touchpad".into());
+        }
         if !self.shell.has(self.program()) {
             return Err(format!(
                 "{} isn't available on this computer",
@@ -110,9 +143,14 @@ impl Applier for Settings {
 
     fn apply(&self, item: &Item) -> Result<()> {
         let writes = self.writes(item).map_err(failed)?;
-        let on = Self::wanted(item).map_err(failed)?;
+        let wanted = Self::wanted(item).map_err(failed)?;
         for w in writes {
-            self.run(w.store.write(if on { w.on } else { w.off }))?;
+            let raw = match &wanted {
+                Wanted::On(true) => w.on,
+                Wanted::On(false) => w.off,
+                Wanted::Number(n) => n.as_str(),
+            };
+            self.run(w.store.write(raw))?;
         }
         Ok(())
     }

@@ -13,3 +13,4 @@ configs:
     windows: AppData/Roaming/Cursor/User/keybindings.json
     macos: Library/Application Support/Cursor/User/keybindings.json
     linux: .config/Cursor/User/keybindings.json
+sign_in: Sign in to Cursor

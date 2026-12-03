@@ -4,3 +4,4 @@ packages:
   winget: Postman.Postman
   brew_cask: postman
   flatpak: com.getpostman.Postman
+sign_in: Sign in to Postman

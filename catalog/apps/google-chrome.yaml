@@ -4,3 +4,4 @@ packages:
   winget: Google.Chrome
   brew_cask: google-chrome
   flatpak: com.google.Chrome
+sign_in: Sign in to Chrome to get your passwords and history
