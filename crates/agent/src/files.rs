@@ -17,7 +17,7 @@ use tracing::{info, warn};
 use crate::State;
 
 /// Items whose value carries a file's content: files, app settings files, fonts, game saves
-/// and browser bookmarks.
+/// browser bookmarks and the wallpaper.
 fn is_file(item: &Item) -> bool {
     let placed = matches!(
         item.category,
@@ -34,6 +34,7 @@ fn is_file(item: &Item) -> bool {
         || item
             .id
             .starts_with(slipstra_apply::appliers::ssh_key::PREFIX)
+        || item.id == slipstra_apply::appliers::desktop::WALLPAPER_ID
 }
 
 /// Turn `localPath` (a file on this computer, as Share offers it) into the file's content,

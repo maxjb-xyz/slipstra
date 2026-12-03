@@ -2,6 +2,7 @@
 
 pub mod app_config;
 pub mod bookmarks;
+pub mod desktop;
 pub mod dev_tool;
 pub mod extension;
 pub mod file;
@@ -57,6 +58,9 @@ pub fn builtin(
         )),
         Box::new(update::Updates::new(os, shell.clone(), catalog.clone())),
         Box::new(look::DarkMode::new(os, shell.clone())),
+        Box::new(desktop::Wallpaper::new(os, shell.clone(), files())),
+        Box::new(desktop::AccentColor::new(os, shell.clone())),
+        Box::new(desktop::IdleLock::new(os, shell.clone())),
         Box::new(settings::Settings::new(os, shell.clone())),
         Box::new(
             extension::ChromeExtensions::new(os, shell.clone(), crate::paths::home())

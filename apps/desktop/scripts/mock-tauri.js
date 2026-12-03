@@ -160,11 +160,25 @@
       synced: true,
     },
     {
-      item: item("look:wallpaper", "look", { name: "Wallpaper" }),
+      item: item("look:wallpaper", "look", { file: "Lake View.jpg" }),
       label: "Wallpaper",
       group: "Look",
-      detail: "Sonoma Horizon",
+      detail: "Lake View.jpg",
       synced: true,
+    },
+    {
+      item: item("look:accent-color", "look", { accent: "purple" }),
+      label: "Accent color",
+      group: "Look",
+      detail: "Purple",
+      synced: false,
+    },
+    {
+      item: item("look:idle-lock", "look", { minutes: 5 }),
+      label: "Lock the screen after",
+      group: "Look",
+      detail: "5 min",
+      synced: false,
     },
     {
       item: item("bookmarks:chrome", "file", { browser: "chrome" }),
