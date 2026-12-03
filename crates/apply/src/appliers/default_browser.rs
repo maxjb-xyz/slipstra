@@ -24,11 +24,24 @@ pub struct DefaultBrowser {
     os: Os,
     shell: Arc<dyn Shell>,
     home: PathBuf,
+    /// Where `.desktop` files are looked for on Linux; the usual places when unset.
+    app_dirs: Option<Vec<PathBuf>>,
 }
 
 impl DefaultBrowser {
     pub fn new(os: Os, shell: Arc<dyn Shell>, home: PathBuf) -> Self {
-        Self { os, shell, home }
+        Self {
+            os,
+            shell,
+            home,
+            app_dirs: None,
+        }
+    }
+
+    /// Look for `.desktop` files only in `dirs` (tests: not this computer's own apps).
+    pub fn with_app_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
+        self.app_dirs = Some(dirs);
+        self
     }
 
     fn browser(item: &Item) -> std::result::Result<&'static Browser, String> {
@@ -41,7 +54,9 @@ impl DefaultBrowser {
     }
 
     fn linux_dirs(&self) -> Vec<PathBuf> {
-        table::linux_app_dirs(&self.home)
+        self.app_dirs
+            .clone()
+            .unwrap_or_else(|| table::linux_app_dirs(&self.home))
     }
 
     /// Whether `b` is installed here.

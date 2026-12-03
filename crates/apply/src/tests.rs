@@ -1787,7 +1787,9 @@ fn default_browser_sets_on_linux_and_asks_elsewhere() {
         true,
         "firefox.desktop",
     );
-    let linux = DefaultBrowser::new(Os::Linux, shell.clone(), home.path().into());
+    // Only the test's own folder: the computer running the tests may have Chrome.
+    let linux = DefaultBrowser::new(Os::Linux, shell.clone(), home.path().into())
+        .with_app_dirs(vec![apps.clone()]);
     // Waits until Chrome is installed.
     assert_eq!(
         linux.check(&Action::Add, &browser("chrome")).unwrap_err(),
