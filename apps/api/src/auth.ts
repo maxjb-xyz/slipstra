@@ -23,12 +23,36 @@ export const Email = z
   .max(254)
   .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "enter a valid email address");
 
-const Base64Key = z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "expected a base64 32-byte key");
+/** Length of an older computer's X25519-only public key. */
+export const X25519_PUBLIC_LEN = 32;
+/** Length of a hybrid device public key: X25519 (32) then ML-KEM-768 (1184). */
+export const HYBRID_PUBLIC_LEN = 32 + 1184;
+
+/** The bytes of a base64 device public key, or null if it isn't one of the two sizes. */
+export function publicKeyBytes(b64: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || b64.length > 2000) return null;
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+  return bytes.length === X25519_PUBLIC_LEN || bytes.length === HYBRID_PUBLIC_LEN ? bytes : null;
+}
+
+/**
+ * Device public keys: hybrid X25519 + ML-KEM-768 from current versions, X25519 alone from
+ * older ones. An older computer can still sign in; approving computers won't wrap the profile
+ * key to it until it updates and registers a hybrid key.
+ */
+const PublicKey = z
+  .string()
+  .refine((k) => publicKeyBytes(k) !== null, "expected a base64 device public key");
 
 export const DeviceInfo = z.object({
   name: z.string().trim().min(1).max(64),
   os: z.enum(["windows", "macos", "linux"]),
-  publicKey: Base64Key,
+  publicKey: PublicKey,
 });
 
 export const StartBody = z.object({ email: Email });
@@ -37,7 +61,9 @@ export const VerifyBody = z.object({
   code: z.string().regex(/^[0-9]{6}$/, "the code is 6 digits"),
   device: DeviceInfo,
 });
-export const ApproveBody = z.object({ wrappedKey: z.string().min(40).max(512) });
+// A hybrid wrapped key is 1593 base64 characters; an older X25519-only one is 128.
+export const ApproveBody = z.object({ wrappedKey: z.string().min(40).max(2048) });
+export const PublicKeyBody = z.object({ publicKey: PublicKey });
 export const VerifierBody = z.object({ verifier: z.string().regex(/^[0-9a-f]{64}$/) });
 
 export async function sha256Hex(text: string): Promise<string> {
@@ -128,4 +154,25 @@ export async function sendCode(env: EmailEnv, email: string, code: string): Prom
     }),
   });
   if (!res.ok) throw new Error(`Resend returned ${res.status}`);
+}
+
+/**
+ * Whether a device may replace its registered public key with `next`. Only to move to a hybrid
+ * key that keeps the same X25519 half (so the device proves continuity with what the person
+ * may already have compared), and never while a wrapped key is waiting for pickup, which was
+ * made for the old key.
+ */
+export function checkPublicKeyChange(
+  device: { public_key: string; status: string; wrapped_key: string | null },
+  next: string,
+): string | null {
+  if (device.status === "revoked") return "sign in again";
+  if (device.wrapped_key !== null) return "pick up the profile key first";
+  const old = publicKeyBytes(device.public_key);
+  const now = publicKeyBytes(next);
+  if (!old || !now || now.length !== HYBRID_PUBLIC_LEN) return "expected a hybrid public key";
+  for (let i = 0; i < X25519_PUBLIC_LEN; i++) {
+    if (old[i] !== now[i]) return "the new key must keep this computer's X25519 key";
+  }
+  return null;
 }

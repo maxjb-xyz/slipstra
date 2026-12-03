@@ -6,11 +6,13 @@ import {
   CODE_RESEND_MS,
   CODE_TTL_MS,
   checkCode,
+  checkPublicKeyChange,
   type EmailEnv,
   hashCode,
   newCode,
   newId,
   newToken,
+  PublicKeyBody,
   StartBody,
   sendCode,
   sha256Hex,
@@ -184,6 +186,40 @@ app.get("/v1/devices/me", async (c) => {
   const d = await device(c);
   if (!d || d.status === "revoked") return error(c, 401, "sign in again");
   return c.json({ ...publicDevice(d), accountId: d.account_id, wrappedKey: d.wrapped_key });
+});
+
+/**
+ * A computer that holds its profile key asks the server to delete the wrapped copy: once
+ * picked up, it's only something to steal.
+ */
+app.post("/v1/devices/me/key-received", async (c) => {
+  const d = await device(c);
+  if (!d || d.status === "revoked") return error(c, 401, "sign in again");
+  await c.env.DB.prepare(
+    "UPDATE devices SET wrapped_key = NULL WHERE id = ? AND status = 'approved'",
+  )
+    .bind(d.id)
+    .run();
+  return c.json({ ok: true });
+});
+
+/** A computer that signed in with an X25519-only key registers its hybrid key. */
+app.put("/v1/devices/me/public-key", async (c) => {
+  const d = await device(c);
+  if (!d || d.status === "revoked") return error(c, 401, "sign in again");
+  const b = await body(c, PublicKeyBody);
+  if (typeof b === "string") return error(c, 400, b);
+  if (b.publicKey === d.public_key) return c.json({ ok: true });
+  const problem = checkPublicKeyChange(d, b.publicKey);
+  if (problem) return error(c, 409, problem);
+  // The condition repeats the checks, so a wrapped key that arrived meanwhile isn't orphaned.
+  const res = await c.env.DB.prepare(
+    "UPDATE devices SET public_key = ? WHERE id = ? AND public_key = ? AND wrapped_key IS NULL AND status != 'revoked'",
+  )
+    .bind(b.publicKey, d.id, d.public_key)
+    .run();
+  if (!res.meta.changes) return error(c, 409, "this computer changed meanwhile, try again");
+  return c.json({ ok: true });
 });
 
 /** The first device registers a verifier so the recovery code can approve devices later. */
