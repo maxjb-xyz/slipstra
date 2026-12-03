@@ -161,6 +161,10 @@ export interface Node {
   idNames: string[];
   exact: string[];
   site?: string;
+  /** "" for the stable release, else "beta", "nightly"...: packages of different flavours never match. */
+  flavour: Flavour;
+  /** Fonts only match fonts, and language bindings or plugins only match each other. */
+  kind: Kind;
 }
 
 export const pkgKey = (p: Pkg) => `${p.source}:${p.id}`;
@@ -170,13 +174,185 @@ export function node(p: Pkg): Node {
   return {
     key: pkgKey(p),
     pkg: p,
-    names: new Set(p.names.map(normalize).filter((n) => n.length >= 2)),
-    looseNames: new Set(p.names.map(loose).filter((n) => n.length >= 2)),
+    names: new Set(
+      p.names
+        .map(plus)
+        .map(normalize)
+        .filter((n) => n.length >= 2),
+    ),
+    looseNames: new Set(
+      p.names
+        .map(plus)
+        .map(loose)
+        .filter((n) => n.length >= 2),
+    ),
     idName: idName(p),
     idNames: idNames(p),
     exact,
     site,
+    flavour: flavour(p),
+    kind: kind(p),
   };
+}
+
+/**
+ * "+" spelled out, so "Logitech Options+" isn't "Logitech Options". Only for matching: the
+ * agent's `normalize`, which this mirrors, compares installed names and drops it.
+ */
+const plus = (name: string) => name.replace(/\+/g, " plus ");
+
+export type Flavour =
+  | ""
+  | "beta"
+  | "nightly"
+  | "canary"
+  | "dev"
+  | "insiders"
+  | "preview"
+  | "alpha"
+  | "eap"
+  | "esr"
+  | "snapshot";
+
+const FLAVOUR_WORDS: Record<string, Flavour> = {
+  beta: "beta",
+  prerelease: "beta",
+  "pre-release": "beta",
+  rc: "beta",
+  nightly: "nightly",
+  unstable: "nightly",
+  canary: "canary",
+  dev: "dev",
+  developer: "dev",
+  development: "dev",
+  developeredition: "dev",
+  devedition: "dev",
+  insiders: "insiders",
+  insider: "insiders",
+  preview: "preview",
+  alpha: "alpha",
+  eap: "eap",
+  esr: "esr",
+  snapshot: "snapshot",
+};
+
+/** Words in a display name that mark a pre-release ("Firefox Nightly", "Google Chrome Beta"). */
+const FLAVOUR_NAME_WORDS = new Set(["beta", "nightly", "canary", "insiders", "preview", "eap"]);
+
+/**
+ * Which release channel a package installs, from its id: `firefox@nightly`,
+ * `Google.Chrome.Beta`, `telegram-desktop-dev-bin`, `JetBrains.GoLand.EAP`. "" is stable.
+ */
+export function flavour(p: Pkg): Flavour {
+  let parts: string[];
+  switch (p.source) {
+    case "brew_cask":
+    case "brew":
+      parts = p.id.split("@")[1]?.split(/[-.]/) ?? [];
+      break;
+    case "winget":
+      parts = p.id.split(".").slice(1);
+      break;
+    case "flatpak":
+      // `dev.zed.Zed`: the first two parts are a domain.
+      parts = p.id.split(".").slice(2);
+      break;
+    default:
+      // The first word is the app's own name.
+      parts = p.id.split(/[-_]/).slice(1);
+  }
+  for (const w of parts) {
+    // `com.google.ChromeDev`: the last word of a run-together part counts too.
+    const last = /[a-z0-9]([A-Z][a-z]+)$/.exec(w)?.[1] ?? "";
+    const f = FLAVOUR_WORDS[w.toLowerCase()] ?? FLAVOUR_WORDS[last.toLowerCase()];
+    if (f) return f;
+  }
+  for (const w of (p.names[0] ?? "").toLowerCase().split(/[\s()[\]]+/)) {
+    if (FLAVOUR_NAME_WORDS.has(w)) return FLAVOUR_WORDS[w] ?? "";
+  }
+  return "";
+}
+
+export type Kind = "app" | "font" | "lib";
+
+/** Linux and Homebrew packages that are a library, binding or add-on for something else. */
+const LIB_ID =
+  /^(python[23]?|perl|ruby|nodejs|lua[0-9.]*|haskell|php[0-9.]*|r|ocaml|qt[56]|kf[56]|gst|gstreamer[0-9.]*)-|-(docs?|data|common|headers|devel|libs?|plugins?|plugin-pack|addons?)$|-plugin-/;
+
+export function kind(p: Pkg): Kind {
+  const id = p.id.toLowerCase();
+  if (p.source === "brew_cask" && id.startsWith("font-")) return "font";
+  if (/^(ttf|otf|woff2?|fonts?)-/.test(id) || /-fonts?$/.test(id)) return "font";
+  const linuxOrBrew = p.source === "pacman" || p.source === "aur" || p.source === "brew";
+  // `libgnt`, `lib32-freealut`; not `libreoffice` or `librewolf`.
+  if (linuxOrBrew && (LIB_ID.test(id) || /^lib(32-|(?!re)[a-z0-9])/.test(id))) {
+    return "lib";
+  }
+  return "app";
+}
+
+/** A winget id's last part when it only says how the same app is packaged. */
+const PACKAGING = [
+  "msvc",
+  "x64",
+  "amd64",
+  "exe",
+  "msi",
+  "machine",
+  "user",
+  "system",
+  "appx",
+  "msix",
+  "gnu",
+  "mingw",
+  "x86",
+  "arm64",
+  "portable",
+];
+
+/** A locale code as winget ids use them: `de`, `en-GB`, `ca-valencia`. */
+const LOCALE = /^[a-z]{2,3}(-[A-Za-z]{2,8})?$/;
+
+/**
+ * winget's copies of one app: Firefox in 100 languages (`Mozilla.Firefox.de`), and builds that
+ * differ only in packaging (`BurntSushi.ripgrep.MSVC` and `.GNU`, `Google.Chrome.EXE`). Each
+ * family keeps one package: the plain id if there is one, else the first packaging in
+ * `PACKAGING`'s order. Without this, the copies tie with each other for every match, and
+ * Firefox's dozens of locales make its name too common to match at all.
+ */
+export function dropWingetCopies(packages: Pkg[]): Pkg[] {
+  const ids = new Set(packages.map((p) => p.id));
+  const split = (id: string) => {
+    const i = id.lastIndexOf(".");
+    return { base: id.slice(0, i), last: id.slice(i + 1) };
+  };
+  // Locales: only where a base has many of them, so `Foo.Bar.cli` isn't taken for one.
+  const locales = new Map<string, number>();
+  for (const p of packages) {
+    if (p.id.split(".").length < 3) continue;
+    const { base, last } = split(p.id);
+    if (LOCALE.test(last) && !PACKAGING.includes(last.toLowerCase())) {
+      locales.set(base, (locales.get(base) ?? 0) + 1);
+    }
+  }
+  const best = new Map<string, string>();
+  for (const p of packages) {
+    if (p.id.split(".").length < 3) continue;
+    const { base, last } = split(p.id);
+    const rank = PACKAGING.indexOf(last.toLowerCase());
+    if (rank < 0 || ids.has(base)) continue;
+    const current = best.get(base);
+    if (!current || rank < PACKAGING.indexOf(split(current).last.toLowerCase())) {
+      best.set(base, p.id);
+    }
+  }
+  return packages.filter((p) => {
+    if (p.id.split(".").length < 3) return true;
+    const { base, last } = split(p.id);
+    if (LOCALE.test(last) && (locales.get(base) ?? 0) >= 5 && ids.has(base)) return false;
+    if (!PACKAGING.includes(last.toLowerCase())) return true;
+    return !ids.has(base) && best.get(base) === p.id;
+  });
 }
 
 /** How many packages of each index share each key, to tell telling keys from common ones. */
@@ -196,15 +372,19 @@ export interface Indexes {
   name: Counts;
 }
 
+/**
+ * Counted per index and per flavour: Firefox Nightly sharing Firefox's homepage doesn't make
+ * that homepage any less telling for the stable release.
+ */
 export function indexes(nodes: Node[]): Indexes {
   const homepage = new Counts();
   const name = new Counts();
   for (const n of nodes) {
     for (const k of new Set([...n.exact, ...(n.site ? [`site:${n.site}`] : [])])) {
-      homepage.add(n.pkg.source, k);
+      homepage.add(n.pkg.source, `${n.flavour}|${k}`);
     }
     for (const k of new Set([...n.names, ...[...n.looseNames].map((l) => `~${l}`)])) {
-      name.add(n.pkg.source, k);
+      name.add(n.pkg.source, `${n.flavour}|${k}`);
     }
   }
   return { homepage, name };
@@ -235,6 +415,8 @@ export interface Score {
  * is true when a winget id's publisher appears in the other package's homepage site.
  */
 export function score(a: Node, b: Node, ix: Indexes): Score | null {
+  // A beta is not the release, and a font named Go is not the Go language.
+  if (a.flavour !== b.flavour || a.kind !== b.kind) return null;
   const strict = intersects(a.names, b.names);
   const looseName = strict || intersects(a.looseNames, b.looseNames);
   const ids =
@@ -243,17 +425,26 @@ export function score(a: Node, b: Node, ix: Indexes): Score | null {
   const common = [...a.names].filter((x) => b.names.has(x));
   const uniqueName =
     common.length > 0 &&
-    common.some((x) => ix.name.get(a.pkg.source, x) === 1 && ix.name.get(b.pkg.source, x) === 1);
+    common.some(
+      (x) =>
+        ix.name.get(a.pkg.source, `${a.flavour}|${x}`) === 1 &&
+        ix.name.get(b.pkg.source, `${b.flavour}|${x}`) === 1,
+    );
 
   const sharedExact = a.exact.filter((k) => b.exact.includes(k));
   const uniqueHomepage = sharedExact.some(
-    (k) => ix.homepage.get(a.pkg.source, k) === 1 && ix.homepage.get(b.pkg.source, k) === 1,
+    (k) =>
+      ix.homepage.get(a.pkg.source, `${a.flavour}|${k}`) === 1 &&
+      ix.homepage.get(b.pkg.source, `${b.flavour}|${k}`) === 1,
   );
   const sameSite = !!a.site && a.site === b.site;
 
   if (uniqueHomepage) {
     if (looseName || ids) return { score: 0.97, reason: "homepage+name" };
-    return { score: 0.75, reason: "homepage" };
+    // With nothing else in common, the homepages must be the same page: a vendor's
+    // `tracktion.com` and its `tracktion.com/develop/pluginval` are two products.
+    if (samePage(a.pkg.homepage, b.pkg.homepage)) return { score: 0.75, reason: "homepage" };
+    return null;
   }
   if (sharedExact.length > 0 || sameSite) {
     if (strict) return { score: 0.9, reason: "shared-homepage+name" };
@@ -268,8 +459,112 @@ export function score(a: Node, b: Node, ix: Indexes): Score | null {
   const bothKnown = a.exact.length > 0 && b.exact.length > 0;
   const publisher = publisherHint(a, b) || publisherHint(b, a);
   if (publisher) return { score: bothKnown ? 0.7 : 0.82, reason: "name+publisher" };
-  if (ids) return { score: bothKnown ? 0.6 : 0.7, reason: "name+id" };
+  // Two homepages that disagree must at least name the same project or owner:
+  // `github.com/localsend/localsend` and `localsend.org`, not two people's `kudu` repos.
+  if (ids && (!bothKnown || related(a.pkg.homepage, b.pkg.homepage))) {
+    return { score: bothKnown ? 0.6 : 0.7, reason: "name+id" };
+  }
   return bothKnown ? null : { score: 0.6, reason: "name" };
+}
+
+/** Whether two homepages are one page: `zgcoder.net/#komet` and `#sky-checkers` are two. */
+export function samePage(x: string | undefined, y: string | undefined): boolean {
+  const page = (url: string | undefined) => {
+    try {
+      const u = new URL(url ?? "");
+      const host = u.hostname.toLowerCase().replace(/^www\./, "");
+      return `${host}${u.pathname.toLowerCase().replace(/\/+$/, "")}${u.hash.toLowerCase()}`;
+    } catch {
+      return null;
+    }
+  };
+  const a = page(x);
+  return a !== null && a === page(y);
+}
+
+/** Words in homepages that say nothing about whose they are. */
+const GENERIC_HOST_WORDS = new Set([
+  "www",
+  "com",
+  "org",
+  "net",
+  "io",
+  "dev",
+  "app",
+  "apps",
+  "co",
+  "uk",
+  "de",
+  "docs",
+  "doc",
+  "get",
+  "download",
+  "downloads",
+  "github",
+  "gitlab",
+  "codeberg",
+  "sourceforge",
+  "readthedocs",
+  "blog",
+  "web",
+  "site",
+  "home",
+  "official",
+]);
+
+/** The owner and project a homepage names: host labels, or a code host's owner and repo. */
+function homepageWords(url: string | undefined): {
+  words: Set<string>;
+  owner?: string;
+  code?: boolean;
+  /** The first folder of a vendor site's page: `firefox` in `mozilla.org/firefox`. */
+  page?: string;
+} {
+  let u: URL;
+  try {
+    u = new URL(url ?? "");
+  } catch {
+    return { words: new Set() };
+  }
+  const host = u.hostname.toLowerCase();
+  const segs = u.pathname.split("/").filter(Boolean);
+  const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (CODE_HOSTS.has(host.replace(/^www\./, ""))) {
+    const owner = clean(segs[0] ?? "");
+    const words = new Set([owner, clean(segs[1] ?? "")].filter((w) => w.length >= 3));
+    return { words, owner, code: true };
+  }
+  const words = host
+    .split(".")
+    .map(clean)
+    .filter((w) => w.length >= 3 && !GENERIC_HOST_WORDS.has(w));
+  // `vshulcz.github.io`: the first label is the owner.
+  const pages = /^([^.]+)\.(github|gitlab)\.io$/.exec(host);
+  const page = clean(segs[0] ?? "");
+  return {
+    words: new Set(words),
+    owner: pages ? clean(pages[1] ?? "") : undefined,
+    page: page.length >= 3 ? page : undefined,
+  };
+}
+
+/** Whether two different homepages are about the same project or by the same owner. */
+export function related(x: string | undefined, y: string | undefined): boolean {
+  const a = homepageWords(x);
+  const b = homepageWords(y);
+  // Two repositories on code hosts: only the same owner says it's the same project.
+  if (a.code && b.code) return a.owner === b.owner;
+  // An owner counts against the other's site or repository; a page only against the other's
+  // own site: two vendors' `/beamer` pages are two products called Beamer.
+  for (const [x, y] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    if (x.owner && y.words.has(x.owner)) return true;
+    if (x.page && !y.code && y.words.has(x.page)) return true;
+  }
+  for (const w of a.words) if (b.words.has(w)) return true;
+  return false;
 }
 
 /** Whether `a` is a winget package whose publisher (`Mozilla` in `Mozilla.Firefox`) is `b`'s site. */
@@ -289,6 +584,10 @@ export interface Overrides {
   /** Packages that are one app no matter what, at full confidence. */
   same_app: string[][];
 }
+
+const linuxPair = (a: Node, b: Node) =>
+  (a.pkg.source === "pacman" && b.pkg.source === "aur") ||
+  (a.pkg.source === "aur" && b.pkg.source === "pacman");
 
 /** Which slot of an app a package fills. Homebrew casks and formulae are both "the Mac". */
 const slot = (s: Source) => (s === "brew_cask" ? "brew" : s);
@@ -334,6 +633,9 @@ export function edges(nodes: Node[], ix: Indexes, overrides: Overrides, maxBucke
         const a = bucket[i] as Node;
         const b = bucket[j] as Node;
         if (slot(a.pkg.source) === slot(b.pkg.source)) continue;
+        // Arch and the AUR are one system: an AUR package is a rebuild of the Arch one
+        // (`firefox-vaapi`), not evidence that two systems' packages are the same app.
+        if (linuxPair(a, b)) continue;
         const pair = [a.key, b.key].sort().join("|");
         if (seen.has(pair) || never.has(pair)) continue;
         seen.add(pair);
@@ -350,7 +652,7 @@ export function edges(nodes: Node[], ix: Indexes, overrides: Overrides, maxBucke
  * match can be trusted: both drop below the publishing bar.
  */
 export function demoteAmbiguous(list: Edge[]): Edge[] {
-  const best = new Map<string, number[]>();
+  const best = new Map<string, { score: number; other: Node }[]>();
   const keyOf = (n: Node, other: Node) => `${n.key}>${slot(other.pkg.source)}`;
   for (const e of list) {
     for (const [n, o] of [
@@ -359,21 +661,32 @@ export function demoteAmbiguous(list: Edge[]): Edge[] {
     ] as const) {
       const k = keyOf(n, o);
       const arr = best.get(k);
-      if (arr) arr.push(e.score);
-      else best.set(k, [e.score]);
+      if (arr) arr.push({ score: e.score, other: o });
+      else best.set(k, [{ score: e.score, other: o }]);
     }
   }
   const ambiguous = (n: Node, o: Node, s: number) => {
-    const scores = (best.get(keyOf(n, o)) ?? []).sort((x, y) => y - x);
-    const top = scores[0] ?? 0;
+    const all = best.get(keyOf(n, o)) ?? [];
+    const top = Math.max(0, ...all.map((x) => x.score));
     // Only the best match counts, and only if nothing else comes close.
-    return s >= top - 0.05 && scores.filter((x) => x >= top - 0.05).length > 1;
+    if (s < top - 0.05) return false;
+    const rivals = all.filter((x) => x.score >= top - 0.05 && x.other !== o);
+    if (rivals.length === 0) return false;
+    // `Zoom.Zoom` against `Zoom.Zoom.VDI`: the package the others extend is the app itself.
+    return !rivals.every((x) => extends_(x.other, o));
   };
   return list.map((e) =>
     ambiguous(e.a, e.b, e.score) || ambiguous(e.b, e.a, e.score)
       ? { ...e, score: Math.min(e.score, PUBLISH - 0.01) }
       : e,
   );
+}
+
+/** Whether `x`'s id is `root`'s id with more after it: `Zoom.Zoom.VDI`, `telegram-desktop-bin`. */
+function extends_(x: Node, root: Node): boolean {
+  const id = x.pkg.id.toLowerCase();
+  const r = root.pkg.id.toLowerCase();
+  return id.length > r.length && id.startsWith(r) && /[.@_-]/.test(id[r.length] ?? "");
 }
 
 /** Group packages into apps, strongest pairs first, at most one package per index each. */

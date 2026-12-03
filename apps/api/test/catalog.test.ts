@@ -2,7 +2,17 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type Catalog, type GeneratedApp, generate, sane } from "../src/catalog/generate";
-import { homepageKeys, loose, normalize, type Overrides } from "../src/catalog/match";
+import {
+  dropWingetCopies,
+  flavour,
+  homepageKeys,
+  kind,
+  loose,
+  node,
+  normalize,
+  type Overrides,
+  related,
+} from "../src/catalog/match";
 import {
   CATALOG_KEY,
   envelope,
@@ -29,21 +39,13 @@ import { homepageFromManifest, manifestDir } from "../src/catalog/winget";
 const FIXTURES = join(__dirname, "fixtures/catalog");
 const fixture = (name: string) => readFileSync(join(FIXTURES, name));
 
-/** winget manifests for the fixture packages that have one; the rest answer 404. */
-const MANIFESTS: Record<string, string> = {
-  "Microsoft.VisualStudioCode": "https://code.visualstudio.com/",
-  "Telegram.TelegramDesktop": "https://desktop.telegram.org/",
-  "Google.Chrome": "https://www.google.com/chrome/",
-  "Google.EarthPro": "https://www.google.com/earth/",
-  "Mozilla.Firefox": "https://www.mozilla.org/firefox/",
-  "Mozilla.Firefox.DeveloperEdition": "https://www.mozilla.org/firefox/developer/",
-  "Zoom.Zoom": "https://zoom.us/",
-  "KDE.Krita": "https://krita.org/",
-  "KDE.Kdenlive": "https://kdenlive.org/",
-  "KDE.Kate": "https://apps.kde.org/kate/",
-  "BurntSushi.ripgrep.MSVC": "https://github.com/BurntSushi/ripgrep",
-  "jqlang.jq": "https://jqlang.org/",
-};
+/**
+ * The homepages the generator read from winget's manifests for the fixture packages, on the
+ * same day as the index records (null: the manifest has none). The rest answer 404.
+ */
+const MANIFESTS: Record<string, string | null> = JSON.parse(
+  fixture("winget-homepages.json").toString(),
+);
 
 const WINGET_VERSIONS = Object.fromEntries(
   (JSON.parse(fixture("winget.json").toString()) as { PackageId: string; Version: string }[]).map(
@@ -70,9 +72,8 @@ function fakeFetch(opts: { broken?: string } = {}): Fetch & { calls: string[] } 
     for (const [id, home] of Object.entries(MANIFESTS)) {
       const dir = manifestDir(id, WINGET_VERSIONS[id] ?? "");
       if (url === `${dir}/${id}.locale.en-US.yaml`) {
-        return new Response(
-          `PackageIdentifier: ${id}\nPackageLocale: en-US\nPublisherUrl: https://example.com\nPackageUrl: ${home}\n`,
-        );
+        const homepage = home ? `PackageUrl: ${home}\n` : "";
+        return new Response(`PackageIdentifier: ${id}\nPackageLocale: en-US\n${homepage}`);
       }
     }
     return new Response("404: Not Found", { status: 404 });
@@ -90,7 +91,7 @@ async function fixturePackages() {
   const packages = await readAll(fakeFetch(), NO_MIN);
   // The homepages the Worker would have looked up.
   packages.winget = packages.winget.map((p) =>
-    MANIFESTS[p.id] ? { ...p, homepage: MANIFESTS[p.id] } : p,
+    MANIFESTS[p.id] ? { ...p, homepage: MANIFESTS[p.id] ?? undefined } : p,
   );
   return packages;
 }
@@ -141,7 +142,7 @@ describe("stream readers", () => {
     }
     const names = [];
     for await (const f of tarFiles(bytes())) names.push(f.name);
-    expect(names).toContain("code-1-1/desc");
+    expect(names.some((n) => /^code-[^/]+\/desc$/.test(n))).toBe(true);
     expect(names.every((n) => n.endsWith("/desc"))).toBe(true);
   });
 });
@@ -155,13 +156,15 @@ describe("index parsers", () => {
       names: ["Microsoft Visual Studio Code", "VS Code"],
       bundles: ["Visual Studio Code.app"],
     });
+    // `"app": ["Telegram.app", {"target": "Telegram Desktop.app"}]` installs one bundle.
     expect(parseCask(casks[2])?.bundles).toEqual(["Telegram Desktop.app"]);
     const parsed = casks
       .map(parseCask)
       .filter(Boolean)
       .map((p: { id: string }) => p.id);
-    expect(parsed).not.toContain("flux");
-    expect(parsed).not.toContain("notes-thirdparty");
+    // Deprecated in favour of `intellij-idea`.
+    expect(parsed).not.toContain("intellij-idea-ce");
+    expect(parseCask({ ...casks[0], tap: "someone/tap" })).toBeNull();
   });
 
   it("reads Flathub apps and skips runtimes", async () => {
@@ -174,8 +177,9 @@ describe("index parsers", () => {
       if (p) out.push(p);
     }
     expect(out.find((p) => p.id === "org.kde.krita")).toMatchObject({
+      // The untranslated name, though a translation comes first.
       names: ["Krita"],
-      homepage: "https://krita.org/",
+      homepage: "https://www.krita.org/",
     });
     expect(out.map((p) => p.id)).not.toContain("org.freedesktop.Platform");
   });
@@ -240,6 +244,82 @@ describe("names and homepages", () => {
   });
 });
 
+describe("telling packages apart", () => {
+  const pkg = (source: Source, id: string, name = id) => ({ source, id, names: [name] });
+
+  it("reads the release channel from the id, and from the name", () => {
+    expect(flavour(pkg("brew_cask", "firefox@developer-edition"))).toBe("dev");
+    expect(flavour(pkg("winget", "Mozilla.Firefox.DeveloperEdition"))).toBe("dev");
+    expect(flavour(pkg("pacman", "firefox-developer-edition"))).toBe("dev");
+    expect(flavour(pkg("aur", "telegram-desktop-dev-bin"))).toBe("dev");
+    expect(flavour(pkg("winget", "JetBrains.GoLand.EAP"))).toBe("eap");
+    expect(flavour(pkg("flatpak", "com.google.ChromeDev"))).toBe("dev");
+    expect(flavour(pkg("winget", "OBSProject.OBSStudio.Pre-release"))).toBe("beta");
+    expect(flavour(pkg("flatpak", "org.mozilla.firefox", "Firefox Nightly"))).toBe("nightly");
+    // Versions, domains and words that only start like a channel are the release.
+    expect(flavour(pkg("brew_cask", "geogebra@5"))).toBe("");
+    expect(flavour(pkg("flatpak", "dev.zed.Zed"))).toBe("");
+    expect(flavour(pkg("winget", "Microsoft.DevToys"))).toBe("");
+  });
+
+  it("knows fonts and libraries from apps", () => {
+    expect(kind(pkg("brew_cask", "font-go"))).toBe("font");
+    expect(kind(pkg("pacman", "ttf-liberation"))).toBe("font");
+    expect(kind(pkg("pacman", "go"))).toBe("app");
+    expect(kind(pkg("pacman", "python-kaitaistruct"))).toBe("lib");
+    expect(kind(pkg("brew", "libgnt"))).toBe("lib");
+    expect(kind(pkg("aur", "qmmp-plugin-pack"))).toBe("lib");
+    expect(kind(pkg("pacman", "libreoffice-fresh"))).toBe("app");
+  });
+
+  it("keeps one of winget's copies of an app", () => {
+    const ids = [
+      "Mozilla.Firefox",
+      ...["de", "fr", "en-GB", "pt-BR", "ca-valencia"].map((l) => `Mozilla.Firefox.${l}`),
+      "BurntSushi.ripgrep.GNU",
+      "BurntSushi.ripgrep.MSVC",
+      "Google.Chrome",
+      "Google.Chrome.EXE",
+      "GitHub.cli",
+      "Foo.Bar",
+      "Foo.Bar.cli",
+    ];
+    const kept = dropWingetCopies(ids.map((id) => pkg("winget", id))).map((p) => p.id);
+    expect(kept).toEqual([
+      "Mozilla.Firefox",
+      "BurntSushi.ripgrep.MSVC",
+      "Google.Chrome",
+      "GitHub.cli",
+      "Foo.Bar",
+      "Foo.Bar.cli",
+    ]);
+  });
+
+  it("only trusts two different homepages that name the same project or owner", () => {
+    expect(related("https://lite-xl.com", "https://github.com/lite-xl/lite-xl")).toBe(true);
+    expect(related("https://www.mozilla.org/firefox/", "https://www.firefox.com/")).toBe(true);
+    expect(
+      related("https://vshulcz.github.io/deja-vu/", "https://github.com/vshulcz/deja-vu"),
+    ).toBe(true);
+    // Two people's repositories, two vendors' pages, two sites: different apps.
+    expect(related("https://github.com/AdventDevInc/kudu", "https://github.com/pythops/kudu")).toBe(
+      false,
+    );
+    expect(related("https://softorino.com/beamer/", "https://kalkmancode.co.uk/beamer")).toBe(
+      false,
+    );
+    expect(related("https://cindori.com/sensei", "https://github.com/globulario/sensei")).toBe(
+      false,
+    );
+  });
+
+  it("keeps a trailing + in names", () => {
+    const options = node(pkg("brew_cask", "logi-options+", "Logitech Options+"));
+    const old = node(pkg("winget", "Logitech.Options", "Logitech Options"));
+    expect([...options.names]).not.toEqual([...old.names]);
+  });
+});
+
 describe("matching real packages", () => {
   it("matches the same app across every index, confidently", async () => {
     const { catalog } = generate(await fixturePackages(), NONE, null, new Date(0));
@@ -282,12 +362,14 @@ describe("matching real packages", () => {
       aur: "google-earth-pro",
     });
 
+    // winget has Firefox in 100 languages and Mozilla's pages are shared by every channel.
     const firefox = byPackage(catalog.apps, "winget", "Mozilla.Firefox");
     expect(firefox?.packages).toMatchObject({
       brew_cask: "firefox",
       flatpak: "org.mozilla.firefox",
       pacman: "firefox",
     });
+    expect(firefox?.confidence.brew_cask).toBeGreaterThanOrEqual(0.8);
     const dev = byPackage(catalog.apps, "winget", "Mozilla.Firefox.DeveloperEdition");
     expect(dev?.packages.brew_cask).toBe("firefox@developer-edition");
     expect(dev?.packages.pacman).toBe("firefox-developer-edition");
@@ -311,18 +393,43 @@ describe("matching real packages", () => {
 
   it("matches by name alone only when the name is unique, and never confidently", async () => {
     const { catalog } = generate(await fixturePackages(), NONE, null, new Date(0));
-    // Two winget packages are called "Notes": neither is matched to GNOME's Notes.
+    // Several apps are called "Notes": none is matched to GNOME's Notes.
     expect(catalog.apps.some((a) => a.packages.flatpak === "org.gnome.Notes")).toBe(false);
-    // Signal's winget manifest gave no homepage: matched by name and id, left for review.
-    const signal = byPackage(catalog.apps, "brew_cask", "signal");
-    expect(signal?.packages.winget).toBe("OpenWhisperSystems.Signal");
-    expect(signal?.confidence.winget).toBeLessThan(0.8);
-    expect(signal?.confidence.flatpak).toBeGreaterThanOrEqual(0.8);
+    // jq's winget homepage isn't the others': matched by name and publisher, left for review.
+    const jq = byPackage(catalog.apps, "brew", "jq");
+    expect(jq?.packages).toMatchObject({ winget: "jqlang.jq", pacman: "jq" });
+    expect(jq?.confidence.winget).toBeLessThan(0.8);
+    expect(jq?.confidence.pacman).toBeGreaterThanOrEqual(0.8);
+  });
+
+  it("keeps beta, nightly and developer channels apart from the release", async () => {
+    const { catalog } = generate(await fixturePackages(), NONE, null, new Date(0));
+    const chrome = byPackage(catalog.apps, "brew_cask", "google-chrome");
+    expect(chrome?.packages).toMatchObject({ winget: "Google.Chrome", aur: "google-chrome" });
+    expect(byPackage(catalog.apps, "brew_cask", "google-chrome@beta")?.packages).toMatchObject({
+      winget: "Google.Chrome.Beta",
+      aur: "google-chrome-beta",
+    });
+    const vscode = byPackage(catalog.apps, "brew_cask", "visual-studio-code");
+    expect(vscode?.packages.winget).toBe("Microsoft.VisualStudioCode");
+    expect(
+      byPackage(catalog.apps, "brew_cask", "visual-studio-code@insiders")?.packages,
+    ).toMatchObject({
+      winget: "Microsoft.VisualStudioCode.Insiders",
+    });
+    for (const app of catalog.apps) {
+      const channels = new Set(
+        Object.entries(app.packages).map(([source, id]) =>
+          flavour({ source: source as Source, id, names: [] }),
+        ),
+      );
+      expect([app.id, channels.size]).toEqual([app.id, 1]);
+    }
   });
 
   it("leaves out single-OS apps and libraries", async () => {
     const { catalog } = generate(await fixturePackages(), NONE, null, new Date(0));
-    expect(catalog.apps.some((a) => a.packages.flatpak === "org.kde.okular")).toBe(false);
+    expect(catalog.apps.some((a) => a.packages.flatpak === "org.kde.kwrite")).toBe(false);
     expect(catalog.apps.some((a) => a.packages.pacman === "openssl")).toBe(false);
   });
 
@@ -338,7 +445,7 @@ describe("matching real packages", () => {
     const { catalog } = generate(await fixturePackages(), overrides, null, new Date(0));
     const zoom = byPackage(catalog.apps, "winget", "Zoom.Zoom");
     expect(zoom?.packages.brew_cask).toBeUndefined();
-    expect(byPackage(catalog.apps, "brew_cask", "zoom")?.packages.winget).toBeUndefined();
+    expect(byPackage(catalog.apps, "brew_cask", "zoom")?.packages.winget).not.toBe("Zoom.Zoom");
     expect(byPackage(catalog.apps, "winget", "Google.Chrome")?.packages.aur).toBeUndefined();
     expect(byPackage(catalog.apps, "brew_cask", "signal")?.confidence.winget).toBe(1);
   });
@@ -420,8 +527,11 @@ describe("publishing", () => {
     expect(small.problem).toMatch(/expected at least/);
     expect(store.has(CATALOG_KEY)).toBe(false);
     const cache = JSON.parse(new TextDecoder().decode(store.get(HOMEPAGES_KEY)?.data));
-    expect(cache["Zoom.Zoom"]).toEqual({ v: "6.6.11.23272", url: "https://zoom.us/" });
-    expect(cache["OpenWhisperSystems.Signal"]).toEqual({ v: "7.80.1", url: null });
+    expect(cache["Zoom.Zoom"]).toEqual({ v: "7.2.51704", url: "https://zoom.us/" });
+    expect(cache["Google.Chrome.Canary"]).toEqual({
+      v: WINGET_VERSIONS["Google.Chrome.Canary"],
+      url: null,
+    });
 
     const opts = { minCounts: NO_MIN, minApps: 5 };
     expect((await run(env, fakeFetch(), new Date(0), opts)).published).toBe(true);

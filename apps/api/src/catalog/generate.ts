@@ -10,6 +10,7 @@
 import {
   type Cluster,
   cluster,
+  dropWingetCopies,
   edges,
   HIGH,
   indexes,
@@ -106,7 +107,9 @@ export function generate(
   now: Date,
 ): { catalog: Catalog; report: Report } {
   const excluded = new Set(overrides.exclude);
-  const nodes = SOURCES.flatMap((s) => packages[s])
+  const nodes = SOURCES.flatMap((s) =>
+    s === "winget" ? dropWingetCopies(packages[s]) : packages[s],
+  )
     .filter((p) => !excluded.has(pkgKey(p)))
     .map(node);
   const ix = indexes(nodes);

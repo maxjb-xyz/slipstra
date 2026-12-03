@@ -1,175 +1,1344 @@
 [
   {
     "token": "visual-studio-code",
+    "full_token": "visual-studio-code",
     "tap": "homebrew/cask",
     "name": ["Microsoft Visual Studio Code", "VS Code"],
     "desc": "Open-source code editor",
     "homepage": "https://code.visualstudio.com/",
+    "url": "https://update.code.visualstudio.com/1.149.0/darwin-arm64/stable",
+    "version": "1.149.0",
     "artifacts": [
       {
-        "app": ["Visual Studio Code.app"]
+        "uninstall": [
+          {
+            "launchctl": "com.microsoft.VSCode.ShipIt",
+            "quit": "com.microsoft.VSCode"
+          }
+        ]
       },
       {
-        "binary": ["{{appdir}}/Visual Studio Code.app/Contents/Resources/app/bin/code"]
-      }
-    ],
-    "deprecated": false,
-    "disabled": false
-  },
-  {
-    "token": "telegram",
-    "tap": "homebrew/cask",
-    "name": ["Telegram for macOS"],
-    "homepage": "https://macos.telegram.org/",
-    "artifacts": [
+        "app": ["Visual Studio Code.app"],
+        "target": "/Applications/Visual Studio Code.app"
+      },
       {
-        "app": ["Telegram.app"]
-      }
-    ],
-    "deprecated": false,
-    "disabled": false
-  },
-  {
-    "token": "telegram-desktop",
-    "tap": "homebrew/cask",
-    "name": ["Telegram Desktop"],
-    "homepage": "https://desktop.telegram.org/",
-    "artifacts": [
+        "binary": ["$APPDIR/Visual Studio Code.app/Contents/Resources/app/bin/code"],
+        "target": "$HOMEBREW_PREFIX/bin/code"
+      },
       {
-        "app": [
+        "binary": ["$APPDIR/Visual Studio Code.app/Contents/Resources/app/bin/code-tunnel"],
+        "target": "$HOMEBREW_PREFIX/bin/code-tunnel"
+      },
+      {
+        "zap": [
           {
-            "target": "Telegram Desktop.app"
+            "trash": [
+              "~/.vscode",
+              "~/Library/Application Support/Code",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.microsoft.vscode.sfl*",
+              "~/Library/Caches/com.microsoft.VSCode",
+              "~/Library/Caches/com.microsoft.VSCode.ShipIt",
+              "~/Library/HTTPStorages/com.microsoft.VSCode",
+              "~/Library/Preferences/ByHost/com.microsoft.VSCode.ShipIt.*.plist",
+              "~/Library/Preferences/com.microsoft.VSCode.helper.plist",
+              "~/Library/Preferences/com.microsoft.VSCode.plist",
+              "~/Library/Saved Application State/com.microsoft.VSCode.savedState"
+            ]
           }
         ]
       }
     ],
     "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
     "disabled": false
   },
   {
-    "token": "google-chrome",
+    "token": "telegram",
+    "full_token": "telegram",
     "tap": "homebrew/cask",
-    "name": ["Google Chrome"],
-    "homepage": "https://www.google.com/chrome/",
+    "name": ["Telegram for macOS"],
+    "desc": "Messaging app with a focus on speed and security",
+    "homepage": "https://macos.telegram.org/",
+    "url": "https://osx.telegram.org/updates/Telegram-13.4.0.283638.app.zip",
+    "version": "13.4.0,283638",
     "artifacts": [
       {
-        "app": ["Google Chrome.app"]
+        "uninstall": [
+          {
+            "quit": "ru.keepcoder.Telegram"
+          }
+        ]
+      },
+      {
+        "app": ["Telegram.app"],
+        "target": "/Applications/Telegram.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Library/Application Scripts/*.ru.keepcoder.Telegram",
+              "~/Library/Application Scripts/*.ru.keepcoder.Telegram.TelegramShare",
+              "~/Library/Application Scripts/ru.keepcoder.Telegram",
+              "~/Library/Application Scripts/ru.keepcoder.Telegram.TelegramShare",
+              "~/Library/Application Support/ru.keepcoder.Telegram",
+              "~/Library/Caches/com.plausiblelabs.crashreporter.data/ru.keepcoder.Telegram",
+              "~/Library/Caches/ru.keepcoder.Telegram",
+              "~/Library/Containers/ru.keepcoder.Telegram",
+              "~/Library/Containers/ru.keepcoder.Telegram.TelegramShare",
+              "~/Library/Cookies/ru.keepcoder.Telegram.binarycookies",
+              "~/Library/Group Containers/*.ru.keepcoder.Telegram",
+              "~/Library/Group Containers/*.ru.keepcoder.Telegram.TelegramShare",
+              "~/Library/HTTPStorages/ru.keepcoder.Telegram",
+              "~/Library/Preferences/ru.keepcoder.Telegram.plist",
+              "~/Library/Saved Application State/ru.keepcoder.Telegram.savedState"
+            ]
+          }
+        ]
       }
     ],
     "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
     "disabled": false
   },
   {
-    "token": "google-earth-pro",
+    "token": "telegram-desktop",
+    "full_token": "telegram-desktop",
     "tap": "homebrew/cask",
-    "name": ["Google Earth Pro"],
-    "homepage": "https://www.google.com/earth/versions/",
+    "name": ["Telegram Desktop"],
+    "desc": "Desktop client for Telegram messenger",
+    "homepage": "https://desktop.telegram.org/",
+    "url": "https://td.telegram.org/mac/td-setup-mac-7.4.7.dmg",
+    "version": "7.4.7",
     "artifacts": [
       {
-        "pkg": ["Install Google Earth Pro.pkg"]
+        "app": [
+          "Telegram.app",
+          {
+            "target": "Telegram Desktop.app"
+          }
+        ],
+        "target": "/Applications/Telegram Desktop.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Library/Application Support/Telegram Desktop",
+              "~/Library/Preferences/com.tdesktop.Telegram.plist",
+              "~/Library/Saved Application State/com.tdesktop.Telegram.savedState"
+            ]
+          }
+        ]
       }
     ],
     "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "chrome-remote-desktop-host",
+    "full_token": "chrome-remote-desktop-host",
+    "tap": "homebrew/cask",
+    "name": ["Chrome Remote Desktop"],
+    "desc": "Remotely access another computer through the Google Chrome browser",
+    "homepage": "https://chrome.google.com/webstore/detail/chrome-remote-desktop/inomeogfingihgjfjlpeplalcfajhgai",
+    "url": "https://dl.google.com/chrome-remote-desktop/chromeremotedesktop.dmg",
+    "version": "157.0.8103.38",
+    "artifacts": [
+      {
+        "uninstall": [
+          {
+            "launchctl": "org.chromium.chromoting",
+            "script": {
+              "executable": "/Applications/Chrome Remote Desktop Host Uninstaller.app/Contents/MacOS/remoting_host_uninstaller",
+              "args": ["--no-ui"],
+              "sudo": true
+            },
+            "pkgutil": [
+              "com.google.pkg.ChromeRemoteDesktopHost",
+              "com.google.pkg.ChromeRemoteDesktopHostService",
+              "com.google.pkg.ChromeRemoteDesktopHostUninstaller"
+            ]
+          }
+        ]
+      },
+      {
+        "pkg": ["Chrome Remote Desktop Host.pkg"]
+      },
+      {
+        "zap": [
+          {
+            "trash": "~/Library/Saved Application State/com.google.chromeremotedesktop.me2me-host-uninstaller.savedState"
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
     "disabled": false
   },
   {
     "token": "firefox",
+    "full_token": "firefox",
     "tap": "homebrew/cask",
     "name": ["Mozilla Firefox"],
+    "desc": "Web browser",
     "homepage": "https://www.mozilla.org/firefox/",
+    "url": "https://download-installer.cdn.mozilla.net/pub/firefox/releases/161.0.1/mac/en-US/Firefox%20161.0.1.dmg",
+    "version": "161.0.1",
     "artifacts": [
       {
-        "app": ["Firefox.app"]
+        "uninstall": [
+          {
+            "quit": "org.mozilla.firefox"
+          }
+        ]
+      },
+      {
+        "app": ["Firefox.app"],
+        "target": "/Applications/Firefox.app"
+      },
+      {
+        "command_wrapper": [
+          "firefox",
+          {
+            "executable": "$APPDIR/Firefox.app/Contents/MacOS/firefox"
+          }
+        ],
+        "target": "$HOMEBREW_PREFIX/bin/firefox"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "/Library/Logs/DiagnosticReports/firefox_*",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/org.mozilla.firefox.sfl*",
+              "~/Library/Application Support/CrashReporter/firefox_*",
+              "~/Library/Application Support/Firefox",
+              "~/Library/Caches/Firefox",
+              "~/Library/Caches/Mozilla/updates/Applications/Firefox",
+              "~/Library/Caches/org.mozilla.crashreporter",
+              "~/Library/Caches/org.mozilla.firefox",
+              "~/Library/Preferences/org.mozilla.crashreporter.plist",
+              "~/Library/Preferences/org.mozilla.firefox.plist",
+              "~/Library/Saved Application State/org.mozilla.firefox.savedState",
+              "~/Library/WebKit/org.mozilla.firefox"
+            ],
+            "rmdir": [
+              "~/Library/Application Support/Mozilla",
+              "~/Library/Caches/Mozilla",
+              "~/Library/Caches/Mozilla/updates",
+              "~/Library/Caches/Mozilla/updates/Applications"
+            ]
+          }
+        ]
       }
     ],
     "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "firefox@beta",
+    "full_token": "firefox@beta",
+    "tap": "homebrew/cask",
+    "name": ["Mozilla Firefox Beta"],
+    "desc": "Web browser",
+    "homepage": "https://www.mozilla.org/firefox/channel/desktop/#beta",
+    "url": "https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0b5/mac/en-US/Firefox%20162.0b5.dmg",
+    "version": "162.0b5",
+    "artifacts": [
+      {
+        "app": ["Firefox.app"],
+        "target": "/Applications/Firefox.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "/Library/Logs/DiagnosticReports/firefox_*",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/org.mozilla.firefox.sfl*",
+              "~/Library/Application Support/CrashReporter/firefox_*",
+              "~/Library/Application Support/Firefox",
+              "~/Library/Caches/Firefox",
+              "~/Library/Caches/Mozilla/updates/Applications/Firefox",
+              "~/Library/Caches/org.mozilla.crashreporter",
+              "~/Library/Caches/org.mozilla.firefox",
+              "~/Library/Preferences/org.mozilla.crashreporter.plist",
+              "~/Library/Preferences/org.mozilla.firefox.plist",
+              "~/Library/Saved Application State/org.mozilla.firefox.savedState",
+              "~/Library/WebKit/org.mozilla.firefox"
+            ],
+            "rmdir": [
+              "~/Library/Application Support/Mozilla",
+              "~/Library/Caches/Mozilla",
+              "~/Library/Caches/Mozilla/updates",
+              "~/Library/Caches/Mozilla/updates/Applications"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
     "disabled": false
   },
   {
     "token": "firefox@developer-edition",
+    "full_token": "firefox@developer-edition",
     "tap": "homebrew/cask",
     "name": ["Mozilla Firefox Developer Edition"],
+    "desc": "Web browser",
     "homepage": "https://www.mozilla.org/firefox/developer/",
+    "url": "https://download-installer.cdn.mozilla.net/pub/devedition/releases/162.0b5/mac/en-US/Firefox%20162.0b5.dmg",
+    "version": "162.0b5",
     "artifacts": [
       {
-        "app": ["Firefox Developer Edition.app"]
+        "app": ["Firefox Developer Edition.app"],
+        "target": "/Applications/Firefox Developer Edition.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "/Library/Logs/DiagnosticReports/firefox_*",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/org.mozilla.firefox.sfl*",
+              "~/Library/Application Support/CrashReporter/firefox_*",
+              "~/Library/Application Support/Firefox",
+              "~/Library/Caches/Firefox",
+              "~/Library/Caches/Mozilla/updates/Applications/Firefox",
+              "~/Library/Caches/org.mozilla.firefox",
+              "~/Library/Preferences/org.mozilla.firefox.plist",
+              "~/Library/Preferences/org.mozilla.firefoxdeveloperedition.plist",
+              "~/Library/Saved Application State/org.mozilla.firefox.savedState",
+              "~/Library/WebKit/org.mozilla.firefox"
+            ],
+            "rmdir": [
+              "~/Library/Application Support/Mozilla",
+              "~/Library/Caches/Mozilla",
+              "~/Library/Caches/Mozilla/updates",
+              "~/Library/Caches/Mozilla/updates/Applications"
+            ]
+          }
+        ]
       }
     ],
     "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
     "disabled": false
   },
   {
-    "token": "zoom",
+    "token": "firefox@nightly",
+    "full_token": "firefox@nightly",
     "tap": "homebrew/cask",
-    "name": ["Zoom"],
-    "homepage": "https://www.zoom.us/",
+    "name": ["Mozilla Firefox Nightly"],
+    "desc": "Web browser",
+    "homepage": "https://www.mozilla.org/firefox/channel/desktop/#nightly",
+    "url": "https://ftp.mozilla.org/pub/firefox/nightly/2026/12/2026-12-02-09-56-09-mozilla-central/firefox-163.0a1.en-US.mac.dmg",
+    "version": "163.0a1,2026-12-02-09-56-09",
     "artifacts": [
       {
-        "pkg": ["zoomusInstallerFull.pkg"]
+        "app": ["Firefox Nightly.app"],
+        "target": "/Applications/Firefox Nightly.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "/Library/Logs/DiagnosticReports/firefox_*",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/org.mozilla.firefox.sfl*",
+              "~/Library/Application Support/CrashReporter/firefox_*",
+              "~/Library/Application Support/Firefox",
+              "~/Library/Caches/Firefox",
+              "~/Library/Caches/Mozilla/updates/Applications/Firefox",
+              "~/Library/Caches/org.mozilla.firefox",
+              "~/Library/Preferences/org.mozilla.firefox.plist",
+              "~/Library/Preferences/org.mozilla.nightly.plist",
+              "~/Library/Saved Application State/org.mozilla.firefox.savedState",
+              "~/Library/WebKit/org.mozilla.firefox"
+            ],
+            "rmdir": [
+              "~/Library/Application Support/Mozilla",
+              "~/Library/Caches/Mozilla",
+              "~/Library/Caches/Mozilla/updates",
+              "~/Library/Caches/Mozilla/updates/Applications"
+            ]
+          }
+        ]
       }
     ],
     "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
     "disabled": false
   },
   {
-    "token": "signal",
+    "token": "google-chrome",
+    "full_token": "google-chrome",
     "tap": "homebrew/cask",
-    "name": ["Signal"],
-    "homepage": "https://signal.org/",
+    "name": ["Google Chrome"],
+    "desc": "Web browser",
+    "homepage": "https://www.google.com/chrome/",
+    "url": "https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg",
+    "version": "158.0.8127.108",
     "artifacts": [
       {
-        "app": ["Signal.app"]
+        "uninstall": [
+          {
+            "quit": "com.google.Chrome"
+          }
+        ]
+      },
+      {
+        "app": ["Google Chrome.app"],
+        "target": "/Applications/Google Chrome.app"
+      },
+      {
+        "zap": [
+          {
+            "launchctl": ["com.google.keystone.agent", "com.google.keystone.daemon"],
+            "trash": [
+              "/Library/Caches/com.google.SoftwareUpdate.*",
+              "/Library/Google/Google Chrome Brand.plist",
+              "/Library/Google/GoogleSoftwareUpdate",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.google.chrome.app.*.sfl*",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.google.chrome.sfl*",
+              "~/Library/Application Support/Google/Chrome",
+              "~/Library/Caches/com.google.Chrome",
+              "~/Library/Caches/com.google.Chrome.helper.*",
+              "~/Library/Caches/com.google.Keystone",
+              "~/Library/Caches/com.google.Keystone.Agent",
+              "~/Library/Caches/com.google.SoftwareUpdate",
+              "~/Library/Caches/Google/Chrome",
+              "~/Library/Google/Google Chrome Brand.plist",
+              "~/Library/Google/GoogleSoftwareUpdate",
+              "~/Library/LaunchAgents/com.google.keystone.agent.plist",
+              "~/Library/LaunchAgents/com.google.keystone.xpcservice.plist",
+              "~/Library/Logs/GoogleSoftwareUpdateAgent.log",
+              "~/Library/Preferences/com.google.Chrome.plist",
+              "~/Library/Preferences/com.google.Keystone.Agent.plist",
+              "~/Library/Saved Application State/com.google.Chrome.app.*.savedState",
+              "~/Library/Saved Application State/com.google.Chrome.savedState",
+              "~/Library/WebKit/com.google.Chrome"
+            ],
+            "rmdir": [
+              "/Library/Google",
+              "~/Library/Application Support/Google",
+              "~/Library/Caches/Google",
+              "~/Library/Google"
+            ]
+          }
+        ]
       }
     ],
     "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
     "disabled": false
   },
   {
-    "token": "krita",
+    "token": "google-chrome@beta",
+    "full_token": "google-chrome@beta",
     "tap": "homebrew/cask",
-    "name": ["Krita"],
-    "homepage": "https://krita.org/",
+    "name": ["Google Chrome Beta"],
+    "desc": "Web browser",
+    "homepage": "https://www.google.com/chrome/beta/",
+    "url": "https://dl.google.com/chrome/mac/universal/beta/googlechromebeta.dmg",
+    "version": "160.0.8195.7",
     "artifacts": [
       {
-        "app": ["krita.app"]
+        "app": ["Google Chrome Beta.app"],
+        "target": "/Applications/Google Chrome Beta.app"
+      },
+      {
+        "zap": [
+          {
+            "launchctl": ["com.google.keystone.agent", "com.google.keystone.daemon"],
+            "trash": [
+              "/Library/Caches/com.google.SoftwareUpdate.*",
+              "/Library/Google/Google Chrome Brand.plist",
+              "/Library/Google/GoogleSoftwareUpdate",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.google.chrome.app.*.sfl*",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.google.chrome.sfl*",
+              "~/Library/Application Support/Google/Chrome Beta",
+              "~/Library/Caches/com.google.Chrome",
+              "~/Library/Caches/com.google.Chrome.helper.*",
+              "~/Library/Caches/com.google.Keystone",
+              "~/Library/Caches/com.google.Keystone.Agent",
+              "~/Library/Caches/com.google.SoftwareUpdate",
+              "~/Library/Caches/Google/Chrome Beta",
+              "~/Library/Google/Google Chrome Brand.plist",
+              "~/Library/Google/GoogleSoftwareUpdate",
+              "~/Library/LaunchAgents/com.google.keystone.agent.plist",
+              "~/Library/LaunchAgents/com.google.keystone.xpcservice.plist",
+              "~/Library/Logs/GoogleSoftwareUpdateAgent.log",
+              "~/Library/Preferences/com.google.Chrome.beta.plist",
+              "~/Library/Preferences/com.google.Chrome.plist",
+              "~/Library/Preferences/com.google.Keystone.Agent.plist",
+              "~/Library/Saved Application State/com.google.Chrome.app.*.savedState",
+              "~/Library/Saved Application State/com.google.Chrome.savedState",
+              "~/Library/WebKit/com.google.Chrome"
+            ],
+            "rmdir": [
+              "/Library/Google",
+              "~/Library/Application Support/Google",
+              "~/Library/Caches/Google",
+              "~/Library/Google"
+            ]
+          }
+        ]
       }
     ],
     "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "google-chrome@canary",
+    "full_token": "google-chrome@canary",
+    "tap": "homebrew/cask",
+    "name": ["Google Chrome Canary"],
+    "desc": "Web browser",
+    "homepage": "https://www.google.com/chrome/canary/",
+    "url": "https://dl.google.com/chrome/mac/universal/canary/googlechromecanary.dmg",
+    "version": "161.0.8197.0",
+    "artifacts": [
+      {
+        "app": ["Google Chrome Canary.app"],
+        "target": "/Applications/Google Chrome Canary.app"
+      },
+      {
+        "zap": [
+          {
+            "launchctl": ["com.google.keystone.agent", "com.google.keystone.daemon"],
+            "trash": [
+              "/Library/Caches/com.google.SoftwareUpdate.*",
+              "/Library/Google/Google Chrome Brand.plist",
+              "/Library/Google/GoogleSoftwareUpdate",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.google.chrome.app.*.sfl*",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.google.chrome.sfl*",
+              "~/Library/Application Support/Google/Chrome Canary",
+              "~/Library/Caches/com.google.Chrome",
+              "~/Library/Caches/com.google.Chrome.helper.*",
+              "~/Library/Caches/com.google.Keystone",
+              "~/Library/Caches/com.google.Keystone.Agent",
+              "~/Library/Caches/com.google.SoftwareUpdate",
+              "~/Library/Caches/Google/Chrome Canary",
+              "~/Library/Google/Google Chrome Brand.plist",
+              "~/Library/Google/GoogleSoftwareUpdate",
+              "~/Library/LaunchAgents/com.google.keystone.agent.plist",
+              "~/Library/LaunchAgents/com.google.keystone.xpcservice.plist",
+              "~/Library/Logs/GoogleSoftwareUpdateAgent.log",
+              "~/Library/Preferences/com.google.Chrome.canary.plist",
+              "~/Library/Preferences/com.google.Chrome.plist",
+              "~/Library/Preferences/com.google.Keystone.Agent.plist",
+              "~/Library/Saved Application State/com.google.Chrome.app.*.savedState",
+              "~/Library/Saved Application State/com.google.Chrome.savedState",
+              "~/Library/WebKit/com.google.Chrome"
+            ],
+            "rmdir": [
+              "/Library/Google",
+              "~/Library/Application Support/Google",
+              "~/Library/Caches/Google",
+              "~/Library/Google"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "google-chrome@dev",
+    "full_token": "google-chrome@dev",
+    "tap": "homebrew/cask",
+    "name": ["Google Chrome Dev"],
+    "desc": "Web browser",
+    "homepage": "https://www.google.com/chrome/dev/",
+    "url": "https://dl.google.com/chrome/mac/universal/dev/googlechromedev.dmg",
+    "version": "160.0.8171.0",
+    "artifacts": [
+      {
+        "app": ["Google Chrome Dev.app"],
+        "target": "/Applications/Google Chrome Dev.app"
+      },
+      {
+        "zap": [
+          {
+            "launchctl": ["com.google.keystone.agent", "com.google.keystone.daemon"],
+            "trash": [
+              "/Library/Caches/com.google.SoftwareUpdate.*",
+              "/Library/Google/Google Chrome Brand.plist",
+              "/Library/Google/GoogleSoftwareUpdate",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.google.chrome.app.*.sfl*",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.google.chrome.sfl*",
+              "~/Library/Application Support/Google/Chrome Dev",
+              "~/Library/Caches/com.google.Chrome",
+              "~/Library/Caches/com.google.Chrome.helper.*",
+              "~/Library/Caches/com.google.Keystone",
+              "~/Library/Caches/com.google.Keystone.Agent",
+              "~/Library/Caches/com.google.SoftwareUpdate",
+              "~/Library/Caches/Google/Chrome Dev",
+              "~/Library/Google/Google Chrome Brand.plist",
+              "~/Library/Google/GoogleSoftwareUpdate",
+              "~/Library/LaunchAgents/com.google.keystone.agent.plist",
+              "~/Library/LaunchAgents/com.google.keystone.xpcservice.plist",
+              "~/Library/Logs/GoogleSoftwareUpdateAgent.log",
+              "~/Library/Preferences/com.google.Chrome.dev.plist",
+              "~/Library/Preferences/com.google.Chrome.plist",
+              "~/Library/Preferences/com.google.Keystone.Agent.plist",
+              "~/Library/Saved Application State/com.google.Chrome.app.*.savedState",
+              "~/Library/Saved Application State/com.google.Chrome.savedState",
+              "~/Library/WebKit/com.google.Chrome"
+            ],
+            "rmdir": [
+              "/Library/Google",
+              "~/Library/Application Support/Google",
+              "~/Library/Caches/Google",
+              "~/Library/Google"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "google-drive",
+    "full_token": "google-drive",
+    "tap": "homebrew/cask",
+    "name": ["Google Drive"],
+    "desc": "Client for the Google Drive storage service",
+    "homepage": "https://www.google.com/drive/",
+    "url": "https://dl.google.com/drive-file-stream/5-percent/GoogleDrive.dmg",
+    "version": "134.0.1",
+    "artifacts": [
+      {
+        "uninstall": [
+          {
+            "quit": ["com.google.drivefs", "com.google.drivefs.finderhelper.findersync"],
+            "login_item": "Google Drive",
+            "pkgutil": [
+              "com.google.drivefs.arm64",
+              "com.google.drivefs.filesystems.dfsfuse.arm64",
+              "com.google.drivefs.filesystems.dfsfuse.x86_64",
+              "com.google.drivefs.shortcuts",
+              "com.google.drivefs.x86_64"
+            ]
+          }
+        ]
+      },
+      {
+        "pkg": ["GoogleDrive.pkg"]
+      },
+      {
+        "zap": [
+          {
+            "launchctl": [
+              "com.google.GoogleUpdater.wake.system",
+              "com.google.keystone.agent",
+              "com.google.keystone.daemon",
+              "com.google.keystone.system.agent",
+              "com.google.keystone.system.xpcservice",
+              "com.google.keystone.xpcservice"
+            ],
+            "pkgutil": "com.google.pkg.Keystone",
+            "trash": [
+              "~/Library/Application Scripts/com.google.drivefs*",
+              "~/Library/Application Scripts/EQHXZ8M8AV.group.com.google.drivefs",
+              "~/Library/Application Support/FileProvider/com.google.drivefs.fpext",
+              "~/Library/Application Support/Google/DriveFS",
+              "~/Library/Caches/com.google.drivefs",
+              "~/Library/Containers/com.google.drivefs*",
+              "~/Library/Group Containers/*group.com.google.drivefs",
+              "~/Library/Preferences/com.google.drivefs*.plist",
+              "~/Library/Preferences/Google Drive File Stream Helper.plist"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "google-earth-pro",
+    "full_token": "google-earth-pro",
+    "tap": "homebrew/cask",
+    "name": ["Google Earth Pro"],
+    "desc": "Virtual globe",
+    "homepage": "https://www.google.com/earth/",
+    "url": "https://dl.google.com/dl/earth/client/advanced/current/googleearthpromac-intel-7.3.7.dmg",
+    "version": "7.3.7.1327",
+    "artifacts": [
+      {
+        "uninstall": [
+          {
+            "pkgutil": "com.Google.GoogleEarthPro"
+          }
+        ]
+      },
+      {
+        "pkg": ["Install Google Earth Pro 7.3.7.1327.pkg"]
+      },
+      {
+        "zap": [
+          {
+            "launchctl": [
+              "com.google.keystone.agent",
+              "com.google.keystone.daemon",
+              "com.google.keystone.system.agent",
+              "com.google.keystone.system.xpcservice",
+              "com.google.keystone.xpcservice"
+            ],
+            "pkgutil": "com.google.pkg.Keystone",
+            "trash": [
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.google.googleearthpro.sfl*",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.google.googleearthupdatehelper.sfl*",
+              "~/Library/Application Support/Google Earth",
+              "~/Library/Caches/com.Google.GoogleEarthPro",
+              "~/Library/Caches/Google Earth"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "google-web-designer",
+    "full_token": "google-web-designer",
+    "tap": "homebrew/cask",
+    "name": ["Google Web Designer"],
+    "desc": "Create interactive HTML5-based designs and motion graphics",
+    "homepage": "https://www.google.com/webdesigner/",
+    "url": "https://dl.google.com/webdesigner/mac/shell/googlewebdesigner_mac.dmg",
+    "version": "14.0.1.0",
+    "artifacts": [
+      {
+        "app": ["Google Web Designer.app"],
+        "target": "/Applications/Google Web Designer.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Documents/Google Web Designer",
+              "~/Library/Application Support/Google/Web Designer",
+              "~/Library/Google/GoogleSoftwareUpdate/Actives/com.google.WebDesigner",
+              "~/Library/Preferences/com.google.WebDesigner.plist",
+              "~/Library/Saved Application State/com.google.WebDesigner.savedState"
+            ],
+            "rmdir": "~/Library/Google"
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "kate",
+    "full_token": "kate",
+    "tap": "homebrew/cask",
+    "name": ["Kate"],
+    "desc": "Multi-document editor by KDE",
+    "homepage": "https://kate-editor.org/",
+    "url": "https://cdn.kde.org/ci-builds/utilities/kate/release-26.12/macos-arm64/kate-release_26.12-13077-macos-clang-arm64.dmg",
+    "version": "26.12,13077",
+    "artifacts": [
+      {
+        "app": ["kate.app"],
+        "target": "/Applications/kate.app"
+      },
+      {
+        "command_wrapper": [
+          "kate",
+          {
+            "executable": "$APPDIR/Kate.app/Contents/MacOS/kate"
+          }
+        ],
+        "target": "$HOMEBREW_PREFIX/bin/kate"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Library/Application Support/kate",
+              "~/Library/Caches/kate",
+              "~/Library/Preferences/kate*",
+              "~/Library/Preferences/org.kde.kate.plist",
+              "~/Library/Preferences/State/katestaterc",
+              "~/Library/Preferences/State/UserFeedback.org.kde.kate",
+              "~/Library/Saved Application State/org.kde.kate.savedState"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
     "disabled": false
   },
   {
     "token": "kdenlive",
+    "full_token": "kdenlive",
     "tap": "homebrew/cask",
     "name": ["Kdenlive"],
+    "desc": "Free and Open Source Video Editor",
     "homepage": "https://kdenlive.org/",
+    "url": "https://cdn.download.kde.org/stable/kdenlive/26.08/macOS/kdenlive-26.08.3-arm64.dmg",
+    "version": "26.08.3",
     "artifacts": [
       {
-        "app": ["kdenlive.app"]
+        "app": ["kdenlive.app"],
+        "target": "/Applications/kdenlive.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Library/Application Support/kdenlive",
+              "~/Library/Caches/kdenlive",
+              "~/Library/Preferences/kdenlive-layoutsrc",
+              "~/Library/Preferences/kdenliverc",
+              "~/Library/Preferences/org.kde.Kdenlive.plist"
+            ]
+          }
+        ]
       }
     ],
     "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
     "disabled": false
   },
   {
-    "token": "flux",
+    "token": "krita",
+    "full_token": "krita",
     "tap": "homebrew/cask",
-    "name": ["f.lux"],
-    "homepage": "https://justgetflux.com/",
+    "name": ["Krita"],
+    "desc": "Free and open-source painting and sketching program",
+    "homepage": "https://krita.org/",
+    "url": "https://download.kde.org/stable/krita/5.3.5/krita-5.3.5-signed.dmg",
+    "version": "5.3.5",
     "artifacts": [
       {
-        "app": ["Flux.app"]
+        "app": [
+          "krita.app",
+          {
+            "target": "Krita.app"
+          }
+        ],
+        "target": "/Applications/Krita.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Library/Application Scripts/org.krita.*",
+              "~/Library/Application Support/krita*",
+              "~/Library/Caches/krita",
+              "~/Library/Containers/org.krita.*",
+              "~/Library/Preferences/kritadisplayrc",
+              "~/Library/Preferences/kritarc",
+              "~/Library/Saved Application State/org.krita.savedState"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "notes-better",
+    "full_token": "notes-better",
+    "tap": "homebrew/cask",
+    "name": ["Notes"],
+    "desc": "Simple note-taking app for markdown and kanban",
+    "homepage": "https://get-notes.com/",
+    "url": "https://github.com/nuttyartist/notes/releases/download/v2.3.1/Notes.2.3.1.dmg",
+    "version": "2.3.1",
+    "artifacts": [
+      {
+        "app": ["Notes Better.app"],
+        "target": "/Applications/Notes Better.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Library/Caches/Notes",
+              "~/Library/Preferences/io.github.nuttyartist.notes.plist",
+              "~/Library/Saved Application State/io.github.nuttyartist.notes.savedState"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "signal",
+    "full_token": "signal",
+    "tap": "homebrew/cask",
+    "name": ["Signal"],
+    "desc": "Instant messaging application focusing on security",
+    "homepage": "https://signal.org/",
+    "url": "https://updates.signal.org/desktop/signal-desktop-mac-arm64-8.36.0.zip",
+    "version": "8.36.0",
+    "artifacts": [
+      {
+        "app": ["Signal.app"],
+        "target": "/Applications/Signal.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/org.whispersystems.signal-desktop.sfl*",
+              "~/Library/Application Support/Signal",
+              "~/Library/Preferences/org.whispersystems.signal-desktop.helper.plist",
+              "~/Library/Preferences/org.whispersystems.signal-desktop.plist",
+              "~/Library/Saved Application State/org.whispersystems.signal-desktop.savedState"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "signal@beta",
+    "full_token": "signal@beta",
+    "tap": "homebrew/cask",
+    "name": ["Signal Beta"],
+    "desc": "Instant messaging application focusing on security",
+    "homepage": "https://signal.org/",
+    "url": "https://updates.signal.org/desktop/signal-desktop-beta-mac-arm64-8.37.0-beta.1.zip",
+    "version": "8.37.0-beta.1",
+    "artifacts": [
+      {
+        "app": ["Signal Beta.app"],
+        "target": "/Applications/Signal Beta.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/org.whispersystems.signal-desktop-beta.sfl*",
+              "~/Library/Application Support/Signal Beta",
+              "~/Library/Application Support/Signal",
+              "~/Library/Preferences/org.whispersystems.signal-desktop-beta.plist",
+              "~/Library/Preferences/org.whispersystems.signal-desktop.helper.plist",
+              "~/Library/Preferences/org.whispersystems.signal-desktop.plist",
+              "~/Library/Saved Application State/org.whispersystems.signal-desktop.savedState"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "telegram-desktop@beta",
+    "full_token": "telegram-desktop@beta",
+    "tap": "homebrew/cask",
+    "name": ["Telegram Desktop"],
+    "desc": "Desktop client for Telegram messenger",
+    "homepage": "https://desktop.telegram.org/",
+    "url": "https://github.com/telegramdesktop/tdesktop/releases/download/v7.4.7/td-setup-mac-7.4.7.dmg",
+    "version": "7.4.7",
+    "artifacts": [
+      {
+        "app": [
+          "Telegram.app",
+          {
+            "target": "Telegram Desktop.app"
+          }
+        ],
+        "target": "/Applications/Telegram Desktop.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Library/Application Support/Telegram Desktop",
+              "~/Library/Preferences/com.tdesktop.Telegram.plist",
+              "~/Library/Saved Application State/com.tdesktop.Telegram.savedState"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "telegram@beta",
+    "full_token": "telegram@beta",
+    "tap": "homebrew/cask",
+    "name": ["Telegram for macOS"],
+    "desc": "Messaging app with a focus on speed and security",
+    "homepage": "https://macos.telegram.org/",
+    "url": "https://mac-updates.telegram.org/beta/Telegram-13.4.0.283648.app.zip",
+    "version": "13.4.0,283648",
+    "artifacts": [
+      {
+        "uninstall": [
+          {
+            "quit": "ru.keepcoder.Telegram"
+          }
+        ]
+      },
+      {
+        "app": ["Telegram.app"],
+        "target": "/Applications/Telegram.app"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Library/Application Scripts/*.ru.keepcoder.Telegram",
+              "~/Library/Application Scripts/*.ru.keepcoder.Telegram.TelegramShare",
+              "~/Library/Application Scripts/ru.keepcoder.Telegram*",
+              "~/Library/Application Support/ru.keepcoder.Telegram",
+              "~/Library/Caches/com.plausiblelabs.crashreporter.data/ru.keepcoder.Telegram",
+              "~/Library/Caches/ru.keepcoder.Telegram",
+              "~/Library/Containers/ru.keepcoder.Telegram*",
+              "~/Library/Cookies/ru.keepcoder.Telegram.binarycookies",
+              "~/Library/Group Containers/*.ru.keepcoder.Telegram",
+              "~/Library/Group Containers/*.ru.keepcoder.Telegram.TelegramShare",
+              "~/Library/HTTPStorages/ru.keepcoder.Telegram",
+              "~/Library/Preferences/ru.keepcoder.Telegram.plist",
+              "~/Library/Saved Application State/ru.keepcoder.Telegram.savedState"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "visual-studio-code@insiders",
+    "full_token": "visual-studio-code@insiders",
+    "tap": "homebrew/cask",
+    "name": ["Microsoft Visual Studio Code Insiders", "VS Code Insiders"],
+    "desc": "Open-source code editor",
+    "homepage": "https://code.visualstudio.com/insiders/",
+    "url": "https://vscode.download.prss.microsoft.com/dbazure/download/insider/aaed1d59c26b612ed7495a34b0e154da910b0bcc/VSCode-darwin-arm64.zip",
+    "version": "1.150.0-insider,1796187903558,aaed1d59c26b612ed7495a34b0e154da910b0bcc",
+    "artifacts": [
+      {
+        "uninstall": [
+          {
+            "launchctl": "com.microsoft.VSCodeInsiders.ShipIt",
+            "quit": "com.microsoft.VSCodeInsiders"
+          }
+        ]
+      },
+      {
+        "app": ["Visual Studio Code - Insiders.app"],
+        "target": "/Applications/Visual Studio Code - Insiders.app"
+      },
+      {
+        "binary": [
+          "$APPDIR/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code",
+          {
+            "target": "code-insiders"
+          }
+        ],
+        "target": "$HOMEBREW_PREFIX/bin/code-insiders"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/.vscode-insiders",
+              "~/Library/Application Support/Code - Insiders",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.microsoft.vscodeinsiders.sfl*",
+              "~/Library/Caches/com.microsoft.VSCodeInsiders",
+              "~/Library/Caches/com.microsoft.VSCodeInsiders.ShipIt",
+              "~/Library/HTTPStorages/com.microsoft.VSCodeInsiders",
+              "~/Library/Preferences/ByHost/com.microsoft.VSCodeInsiders.ShipIt.*.plist",
+              "~/Library/Preferences/com.microsoft.VSCodeInsiders.helper.plist",
+              "~/Library/Preferences/com.microsoft.VSCodeInsiders.plist",
+              "~/Library/Saved Application State/com.microsoft.VSCodeInsiders.savedState"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "zoom",
+    "full_token": "zoom",
+    "tap": "homebrew/cask",
+    "name": ["Zoom"],
+    "desc": "Video communication and virtual meeting platform",
+    "homepage": "https://www.zoom.us/",
+    "url": "https://cdn.zoom.us/prod/7.2.5.90525/arm64/zoomusInstallerFull.pkg",
+    "version": "7.2.5.90525",
+    "artifacts": [
+      {
+        "uninstall": [
+          {
+            "launchctl": ["us.zoom.updater", "us.zoom.updater.login.check", "us.zoom.ZoomDaemon"],
+            "signal": ["KILL", "us.zoom.xos"],
+            "pkgutil": "us.zoom.pkg.videomeeting",
+            "delete": [
+              "/Applications/zoom.us.app",
+              "/Library/Internet Plug-Ins/ZoomUsPlugIn.plugin",
+              "/Library/Logs/DiagnosticReports/zoom.us*",
+              "/Library/PrivilegedHelperTools/us.zoom.ZoomDaemon"
+            ]
+          }
+        ]
+      },
+      {
+        "pkg": ["zoomusInstallerFull.pkg"]
+      },
+      {
+        "postflight_steps": [
+          {
+            "steps": [
+              {
+                "name": "/Applications/zoom.us.app",
+                "match": "full",
+                "attempts": 3,
+                "notices": [
+                  "The Zoom package postinstall script launches the Zoom app",
+                  "Attempting to close zoom.us.app to avoid unwanted user intervention"
+                ],
+                "failure_message": "Unable to forcibly close zoom.us.app",
+                "type": "terminate_process"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "zap": [
+          {
+            "delete": "/Library/Logs/zoomusinstall.log",
+            "trash": [
+              "~/.zoomus",
+              "~/Desktop/Zoom",
+              "~/Documents/Zoom",
+              "~/Library/Application Scripts/*.ZoomClient3rd",
+              "~/Library/Application Support/CloudDocs/session/containers/iCloud.us.zoom.videomeetings",
+              "~/Library/Application Support/CloudDocs/session/containers/iCloud.us.zoom.videomeetings.plist",
+              "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/us.zoom*.sfl*",
+              "~/Library/Application Support/CrashReporter/zoom.us*",
+              "~/Library/Application Support/zoom.us",
+              "~/Library/Application Support/ZoomUpdater",
+              "~/Library/Caches/us.zoom.xos",
+              "~/Library/Cookies/us.zoom.xos.binarycookies",
+              "~/Library/Group Containers/*.ZoomClient3rd",
+              "~/Library/HTTPStorages/us.zoom.xos",
+              "~/Library/HTTPStorages/us.zoom.xos.binarycookies",
+              "~/Library/Internet Plug-Ins/ZoomUsPlugIn.plugin",
+              "~/Library/Logs/zoom.us",
+              "~/Library/Logs/zoominstall.log",
+              "~/Library/Logs/ZoomPhone",
+              "~/Library/Preferences/us.zoom.*.plist",
+              "~/Library/Preferences/ZoomChat.plist",
+              "~/Library/Saved Application State/us.zoom.xos.savedState",
+              "~/Library/WebKit/us.zoom.xos"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "zoom-for-it-admins",
+    "full_token": "zoom-for-it-admins",
+    "tap": "homebrew/cask",
+    "name": ["Zoom for IT Admins"],
+    "desc": "Video communication and virtual meeting platform",
+    "homepage": "https://www.zoom.us/",
+    "url": "https://cdn.zoom.us/prod/7.2.5.90525/ZoomInstallerIT.pkg",
+    "version": "7.2.5.90525",
+    "artifacts": [
+      {
+        "uninstall": [
+          {
+            "launchctl": "us.zoom.ZoomDaemon",
+            "signal": ["KILL", "us.zoom.xos"],
+            "pkgutil": "us.zoom.pkg.videomeeting",
+            "delete": [
+              "/Applications/zoom.us.app",
+              "/Library/Audio/Plug-Ins/HAL/ZoomAudioDevice.driver",
+              "/Library/Internet Plug-Ins/ZoomUsPlugIn.plugin",
+              "/Library/Logs/DiagnosticReports/zoom.us*",
+              "/Library/PrivilegedHelperTools/us.zoom.ZoomDaemon"
+            ]
+          }
+        ]
+      },
+      {
+        "pkg": ["ZoomInstallerIT.pkg"]
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "/Library/Preferences/us.zoom.config.plist",
+              "~/.zoomus",
+              "~/Desktop/Zoom",
+              "~/Documents/Zoom",
+              "~/Library/Application Scripts/*.ZoomClient3rd",
+              "~/Library/Application Support/CloudDocs/session/containers/iCloud.us.zoom.videomeetings",
+              "~/Library/Application Support/CloudDocs/session/containers/iCloud.us.zoom.videomeetings.plist",
+              "~/Library/Application Support/CrashReporter/zoom.us*",
+              "~/Library/Application Support/zoom.us",
+              "~/Library/Caches/us.zoom.xos",
+              "~/Library/Cookies/us.zoom.xos.binarycookies",
+              "~/Library/Group Containers/*.ZoomClient3rd",
+              "~/Library/HTTPStorages/us.zoom.xos",
+              "~/Library/HTTPStorages/us.zoom.xos.binarycookies",
+              "~/Library/Internet Plug-Ins/ZoomUsPlugIn.plugin",
+              "~/Library/Logs/zoom.us",
+              "~/Library/Logs/zoominstall.log",
+              "~/Library/Logs/ZoomPhone",
+              "~/Library/Mobile Documents/iCloud~us~zoom~videomeetings",
+              "~/Library/Preferences/us.zoom.airhost.plist",
+              "~/Library/Preferences/us.zoom.caphost.plist",
+              "~/Library/Preferences/us.zoom.Transcode.plist",
+              "~/Library/Preferences/us.zoom.xos.Hotkey.plist",
+              "~/Library/Preferences/us.zoom.xos.plist",
+              "~/Library/Preferences/us.zoom.ZoomAutoUpdater.plist",
+              "~/Library/Preferences/ZoomChat.plist",
+              "~/Library/Safari/PerSiteZoomPreferences.plist",
+              "~/Library/SafariTechnologyPreview/PerSiteZoomPreferences.plist",
+              "~/Library/Saved Application State/us.zoom.xos.savedState",
+              "~/Library/WebKit/us.zoom.xos"
+            ]
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "deprecation_date": null,
+    "deprecation_reason": null,
+    "deprecation_replacement_cask": null,
+    "disabled": false
+  },
+  {
+    "token": "intellij-idea-ce",
+    "full_token": "intellij-idea-ce",
+    "tap": "homebrew/cask",
+    "name": ["IntelliJ IDEA Community Edition", "IntelliJ IDEA CE"],
+    "desc": "IDE for Java development - community edition",
+    "homepage": "https://www.jetbrains.com/idea/",
+    "url": "https://download.jetbrains.com/idea/ideaIC-2025.2.5-aarch64.dmg",
+    "version": "2025.2.5,252.28238.7",
+    "artifacts": [
+      {
+        "app": ["IntelliJ IDEA CE.app"],
+        "target": "/Applications/IntelliJ IDEA CE.app"
+      },
+      {
+        "command_wrapper": [
+          "idea-ce",
+          {
+            "executable": "$APPDIR/IntelliJ IDEA CE.app/Contents/MacOS/idea"
+          }
+        ],
+        "target": "$HOMEBREW_PREFIX/bin/idea-ce"
+      },
+      {
+        "zap": [
+          {
+            "trash": [
+              "~/Library/Application Support/JetBrains/IdeaIC2025.2",
+              "~/Library/Caches/JetBrains/IdeaIC2025.2",
+              "~/Library/Logs/JetBrains/IdeaIC2025.2",
+              "~/Library/Preferences/com.jetbrains.intellij.ce.plist",
+              "~/Library/Saved Application State/com.jetbrains.intellij.ce.savedState"
+            ]
+          }
+        ]
       }
     ],
     "deprecated": true,
-    "disabled": false
-  },
-  {
-    "token": "notes-thirdparty",
-    "tap": "someone/tap",
-    "name": ["Notes"],
-    "homepage": "https://example.com/",
-    "artifacts": [],
-    "deprecated": false,
+    "deprecation_date": "2025-12-08",
+    "deprecation_reason": "discontinued",
+    "deprecation_replacement_cask": "intellij-idea",
     "disabled": false
   }
 ]

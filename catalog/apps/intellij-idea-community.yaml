@@ -3,5 +3,5 @@ name: IntelliJ IDEA Community Edition
 aliases: ["IntelliJ IDEA CE"]
 packages:
   winget: JetBrains.IntelliJIDEA.Community
-  brew_cask: intellij-idea-ce
+  brew_cask: intellij-idea # intellij-idea-ce is deprecated; JetBrains merged the editions
   flatpak: com.jetbrains.IntelliJ-IDEA-Community

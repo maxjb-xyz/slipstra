@@ -63,11 +63,12 @@ export function parseCask(o: Record<string, unknown>): Pkg | null {
     const apps = (a as { app?: unknown })?.app;
     if (!Array.isArray(apps)) continue;
     for (const entry of apps) {
-      // Either "Name.app" or {"target": "Other Name.app"} after a source path.
+      // Either "Name.app", or "Name.app" followed by {"target": "Other Name.app"}: the
+      // source is installed under the target's name, so the target replaces it.
       if (typeof entry === "string") bundles.push(entry.split("/").pop() ?? entry);
       else if (entry && typeof entry === "object" && "target" in entry) {
         const t = str((entry as { target: unknown }).target);
-        if (t) bundles.push(t.split("/").pop() ?? t);
+        if (t) bundles.splice(-1, 1, t.split("/").pop() ?? t);
       }
     }
   }

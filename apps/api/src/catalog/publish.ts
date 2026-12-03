@@ -9,7 +9,7 @@
 
 import overridesJson from "../../../../catalog/match-overrides.json";
 import { type Catalog, generate, type Report, sane } from "./generate";
-import { node, type Overrides } from "./match";
+import { dropWingetCopies, node, type Overrides } from "./match";
 import { sign } from "./sign";
 import { type Fetch, readAll, type Source } from "./sources";
 import { type HomepageCache, refreshHomepages, withHomepages } from "./winget";
@@ -106,7 +106,7 @@ export async function run(
       ...packages.pacman,
       ...packages.aur,
     ].map(node);
-    const wanted = candidates(packages.winget.map(node), others);
+    const wanted = candidates(dropWingetCopies(packages.winget).map(node), others);
     const cache = (await readJson<HomepageCache>(env.BLOBS, HOMEPAGES_KEY)) ?? {};
     const limit = Number(env.CATALOG_WINGET_LOOKUPS ?? "250") || 250;
     const refreshed = await refreshHomepages(fetcher, packages.winget, wanted, cache, limit);
