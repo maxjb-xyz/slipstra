@@ -1,7 +1,7 @@
 //! Look: light or dark mode, the wallpaper, the accent color and how long the screen waits
 //! before it locks. Read through each OS's own settings, best effort.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,6 +13,44 @@ pub struct Look {
     pub accent: Option<String>,
     /// Minutes of no use before the screen saver or lock starts; 0 for never.
     pub idle_minutes: Option<u32>,
+    /// What the wallpaper is, for people: "Sonoma Horizon (moving)", "Lake.jpg".
+    pub wallpaper_name: Option<String>,
+    /// The Mac wallpaper exactly as chosen, so another Mac shows the same moving or Dynamic
+    /// Desktop wallpaper. [`Self::wallpaper`] is then its still frame for other OSes.
+    pub mac_wallpaper: Option<crate::mac_wallpaper::MacChoice>,
+    /// The screen saver, carried to computers with the same OS.
+    pub screensaver: Option<ScreenSaver>,
+}
+
+/// A screen saver. Each OS has its own kind, so it only travels to the same OS.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ScreenSaver {
+    pub name: String,
+    /// macOS 14 and later: the choice in the wallpaper store.
+    pub mac: Option<crate::mac_wallpaper::MacChoice>,
+    /// Older macOS: the module in `com.apple.screensaver`.
+    pub mac_module: Option<MacModule>,
+    pub windows: Option<WindowsSaver>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MacModule {
+    pub name: String,
+    pub path: String,
+}
+
+/// A Windows screen saver: one of the `.scr` files in System32.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WindowsSaver {
+    /// The file name, e.g. `Mystify.scr`.
+    pub file: String,
+    pub active: bool,
+    /// Ask for the password when it ends.
+    pub secure: bool,
+    pub timeout_secs: u32,
 }
 
 pub fn scan() -> Look {
@@ -112,34 +150,196 @@ mod imp {
         )
         .and_then(|s| s.parse::<u32>().ok())
         .map(|secs| secs / 60);
+        let store = crate::home()
+            .and_then(|h| std::fs::read(h.join(STORE)).ok())
+            .and_then(|b| crate::mac_wallpaper::parse_store(&b))
+            .unwrap_or_default();
+        let (wallpaper, wallpaper_name) = match &store.desktop {
+            Some(c) => (still(c), Some(choice_name(c))),
+            None => (None, None),
+        };
+        let screensaver = store
+            .idle
+            .clone()
+            .map(|c| ScreenSaver {
+                name: choice_name(&c),
+                mac: Some(c),
+                ..Default::default()
+            })
+            .or_else(legacy_screensaver);
         Look {
             // The key only exists in dark mode; a failed read means light mode.
             dark_mode: Some(
                 run("defaults", &["read", "-g", "AppleInterfaceStyle"]).as_deref() == Some("Dark"),
             ),
-            wallpaper: mac_wallpaper().and_then(existing),
+            wallpaper,
+            wallpaper_name,
+            // Built-in and moving wallpapers travel exactly to other Macs; a plain picture
+            // is carried as the file itself.
+            mac_wallpaper: store
+                .desktop
+                .filter(|c| c.provider != crate::mac_wallpaper::IMAGE),
             // No key means Multicolor, which other OSes don't have.
             accent: run("defaults", &["read", "-g", "AppleAccentColor"])
                 .and_then(|s| s.parse::<i32>().ok())
                 .and_then(|i| ACCENTS.iter().find(|a| a.2 == i))
                 .map(|a| a.0.to_string()),
             idle_minutes: idle,
+            screensaver,
         }
     }
 
-    /// The picture in the wallpaper store (macOS 14 and later), read without asking System
-    /// Events, which would prompt for automation permission.
-    fn mac_wallpaper() -> Option<String> {
-        let home = crate::home()?;
-        let index = home.join("Library/Application Support/com.apple.wallpaper/Store/Index.plist");
-        let index = index.to_str()?;
-        ["AllSpacesAndDisplays", "SystemDefault"]
-            .iter()
-            .find_map(|top| {
-                let key = format!("{top}.Desktop.Content.Choices.0.Files.0.relative");
-                run("plutil", &["-extract", &key, "raw", "-o", "-", index])
+    const STORE: &str = "Library/Application Support/com.apple.wallpaper/Store/Index.plist";
+    const AERIALS: &str = "/Library/Application Support/com.apple.idleassetsd/Customer";
+    /// Pictures are carried up to this size; bigger ones go as a smaller JPEG.
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+    fn choice_name(c: &crate::mac_wallpaper::MacChoice) -> String {
+        if c.moving() {
+            let name = c.asset_id.as_deref().and_then(|id| {
+                let entries = std::fs::read_to_string(format!("{AERIALS}/entries.json")).ok()?;
+                crate::mac_wallpaper::aerial_name(&entries, id)
+            });
+            return format!("{} (moving)", name.as_deref().unwrap_or("Aerial"));
+        }
+        if let Some(f) = c.files.first() {
+            let stem = std::path::Path::new(f)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if c.provider == crate::mac_wallpaper::IMAGE {
+                return f.rsplit('/').next().unwrap_or(&stem).to_string();
+            }
+            return format!("{stem} (dynamic)");
+        }
+        match c.provider.rsplit('.').next() {
+            Some("dynamic") => "Dynamic wallpaper".into(),
+            Some("color") | Some("colors") => "Solid color".into(),
+            _ => "Built-in wallpaper".into(),
+        }
+    }
+
+    /// A picture of the wallpaper any OS can show: the file itself when it's a plain
+    /// picture small enough to carry, else a JPEG made from it (a Dynamic Desktop's first
+    /// image, or a frame of a moving wallpaper).
+    fn still(c: &crate::mac_wallpaper::MacChoice) -> Option<String> {
+        if let Some(f) = c
+            .files
+            .first()
+            .filter(|f| std::path::Path::new(f).is_file())
+        {
+            let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(u64::MAX);
+            let picture = c.provider == crate::mac_wallpaper::IMAGE
+                && !f.to_ascii_lowercase().ends_with(".heic");
+            if picture && size <= MAX_BYTES {
+                return Some(f.clone());
+            }
+            return to_jpeg(f, f);
+        }
+        let id = c.asset_id.as_deref()?;
+        let video = find_aerial(id)?;
+        let dir = cache_dir()?;
+        let key = cache_key(&video);
+        let jpeg = dir.join(format!("{key}.jpg"));
+        if jpeg.is_file() {
+            return Some(jpeg.to_string_lossy().into_owned());
+        }
+        // Quick Look draws a frame of the video, without asking for any permission.
+        let frames = dir.join(format!("{key}-frame"));
+        let _ = std::fs::create_dir_all(&frames);
+        run(
+            "qlmanage",
+            &["-t", "-s", "3840", "-o", frames.to_str()?, video.to_str()?],
+        );
+        let png = std::fs::read_dir(&frames)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "png"))?;
+        let out = to_jpeg(png.to_str()?, &video.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&frames);
+        out
+    }
+
+    /// The downloaded video of an aerial, in whichever quality folder it's in.
+    fn find_aerial(id: &str) -> Option<std::path::PathBuf> {
+        std::fs::read_dir(AERIALS)
+            .ok()?
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .find_map(|d| {
+                let p = d.path().join(format!("{id}.mov"));
+                p.is_file().then_some(p)
             })
-            .and_then(|url| super::parse_file_url(&url))
+    }
+
+    fn cache_dir() -> Option<std::path::PathBuf> {
+        let dir = std::env::temp_dir().join("slipstra-wallpaper");
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(dir)
+    }
+
+    /// A name for a converted picture that changes when its source does.
+    fn cache_key(source: &std::path::Path) -> String {
+        let modified = std::fs::metadata(source)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in source
+            .to_string_lossy()
+            .bytes()
+            .chain(modified.to_le_bytes())
+        {
+            h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+        }
+        format!("{h:016x}")
+    }
+
+    /// `src` as a JPEG of at most 3840 pixels a side, made once per `source` version.
+    fn to_jpeg(src: &str, source: &str) -> Option<String> {
+        let dir = cache_dir()?;
+        let out = dir.join(format!("{}.jpg", cache_key(std::path::Path::new(source))));
+        if !out.is_file() {
+            run(
+                "sips",
+                &[
+                    "-s",
+                    "format",
+                    "jpeg",
+                    "-s",
+                    "formatOptions",
+                    "85",
+                    "-Z",
+                    "3840",
+                    src,
+                    "--out",
+                    out.to_str()?,
+                ],
+            )?;
+        }
+        let small = std::fs::metadata(&out).is_ok_and(|m| m.len() <= MAX_BYTES);
+        small.then(|| out.to_string_lossy().into_owned())
+    }
+
+    /// The screen saver on macOS 13 and earlier.
+    fn legacy_screensaver() -> Option<ScreenSaver> {
+        let text = run(
+            "defaults",
+            &[
+                "-currentHost",
+                "read",
+                "com.apple.screensaver",
+                "moduleDict",
+            ],
+        )?;
+        let module = super::parse_module_dict(&text)?;
+        Some(ScreenSaver {
+            name: module.name.clone(),
+            mac_module: Some(module),
+            ..Default::default()
+        })
     }
 }
 
@@ -192,6 +392,7 @@ mod imp {
                 } else {
                     timeout
                 }),
+                ..Default::default()
             };
         }
         let uri = run(
@@ -216,6 +417,7 @@ mod imp {
                 ACCENTS.iter().find(|x| x.3 == a).map(|x| x.0.to_string())
             }),
             idle_minutes: idle.and_then(|s| parse_gnome_uint(&s)).map(|s| s / 60),
+            ..Default::default()
         }
     }
 }
@@ -255,7 +457,40 @@ mod imp {
             accent: accent
                 .map(|c| nearest_accent([c as u8, (c >> 8) as u8, (c >> 16) as u8]).to_string()),
             idle_minutes: powercfg_idle_secs().map(|s| s / 60),
+            screensaver: screensaver(&hkcu),
+            ..Default::default()
         }
+    }
+
+    /// The screen saver picked in Settings, when there is one.
+    fn screensaver(hkcu: &RegKey) -> Option<ScreenSaver> {
+        let desk = hkcu.open_subkey(r"Control Panel\Desktop").ok()?;
+        let path: String = desk.get_value("SCRNSAVE.EXE").ok()?;
+        let flag = |name: &str| {
+            desk.get_value::<String, _>(name)
+                .ok()
+                .is_some_and(|v| v.trim() == "1")
+        };
+        let timeout = desk
+            .get_value::<String, _>("ScreenSaveTimeOut")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(600);
+        let saver = super::windows_saver(
+            &path,
+            flag("ScreenSaveActive"),
+            flag("ScreenSaverIsSecure"),
+            timeout,
+        )?;
+        Some(ScreenSaver {
+            name: saver
+                .file
+                .trim_end_matches(".scr")
+                .trim_end_matches(".SCR")
+                .to_string(),
+            windows: Some(saver),
+            ..Default::default()
+        })
     }
 
     /// The current power plan's "turn off the display after", on AC power, in seconds.
@@ -266,6 +501,45 @@ mod imp {
             .ok()?;
         super::parse_powercfg_ac(&String::from_utf8_lossy(&out.stdout))
     }
+}
+
+/// A Windows screen saver from the registry's `SCRNSAVE.EXE` path: only the file name is
+/// kept, since it's looked up in System32 on the other computer.
+pub fn windows_saver(
+    path: &str,
+    active: bool,
+    secure: bool,
+    timeout_secs: u32,
+) -> Option<WindowsSaver> {
+    let file = path.trim().rsplit(['\\', '/']).next()?.to_string();
+    file.to_ascii_lowercase()
+        .ends_with(".scr")
+        .then_some(WindowsSaver {
+            file,
+            active,
+            secure,
+            timeout_secs,
+        })
+}
+
+/// `defaults read ... moduleDict` (old-style plist text) → the module's name and path.
+pub fn parse_module_dict(text: &str) -> Option<MacModule> {
+    let field = |key: &str| {
+        text.lines().find_map(|l| {
+            let (k, v) = l.trim().split_once('=')?;
+            (k.trim() == key).then(|| {
+                v.trim()
+                    .trim_end_matches(';')
+                    .trim()
+                    .trim_matches('"')
+                    .to_string()
+            })
+        })
+    };
+    Some(MacModule {
+        name: field("moduleName")?,
+        path: field("path")?,
+    })
 }
 
 /// `Current AC Power Setting Index: 0x0000012c` → 300.

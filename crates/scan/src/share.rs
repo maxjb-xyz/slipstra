@@ -255,7 +255,7 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
             runs_on: vec![],
         });
     }
-    out.extend(look(&report.look));
+    out.extend(look(&report.look, report.os));
     out.extend(fonts(report));
     let home = crate::home();
     let found: Vec<&CatalogApp> = found_apps.into_values().collect();
@@ -597,13 +597,14 @@ pub fn bookmarks(
     out
 }
 
-/// The wallpaper (up to 8 MB, carried as a file), the accent color and the idle time
-/// before the screen locks, everywhere.
-pub fn look(look: &crate::look::Look) -> Vec<Candidate> {
+/// The wallpaper (a picture up to 8 MB, carried as a file, and on a Mac the exact choice,
+/// moving or Dynamic Desktop ones included), the accent color and the idle time before the
+/// screen locks, everywhere; the screen saver, to computers with the same OS.
+pub fn look(look: &crate::look::Look, os: Os) -> Vec<Candidate> {
     let mut out = Vec::new();
-    let mut push = |id: &str, value: Value, label: &str, detail: String| {
+    let mut push = |id: &str, scope: Scope, value: Value, label: &str, detail: String| {
         out.push(Candidate {
-            item: item(id.into(), Category::Look, Scope::Everywhere, value),
+            item: item(id.into(), Category::Look, scope, value),
             label: label.into(),
             group: "Look".into(),
             detail: Some(detail),
@@ -612,27 +613,65 @@ pub fn look(look: &crate::look::Look) -> Vec<Candidate> {
             runs_on: vec![],
         })
     };
-    if let Some(path) = &look.wallpaper {
-        let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= 8 * 1024 * 1024);
-        if small {
+    let still = look
+        .wallpaper
+        .as_ref()
+        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() <= 8 * 1024 * 1024));
+    if still.is_some() || look.mac_wallpaper.is_some() {
+        let mut value = serde_json::Map::new();
+        let mut detail = look.wallpaper_name.clone();
+        if let Some(path) = still {
             let mut head = [0u8; 16];
             let n = std::fs::File::open(path)
                 .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
                 .unwrap_or(0);
-            let file = crate::look::wallpaper_file_name(path, &head[..n]);
-            push(
-                "look:wallpaper",
-                json!({ "file": file, "localPath": path }),
-                "Wallpaper",
-                file.clone(),
-            );
+            // A still made from a Mac wallpaper is named after it, not the cache file.
+            let file = match (&look.mac_wallpaper, &look.wallpaper_name) {
+                (Some(_), Some(name)) => format!("{}.jpg", file_safe(name)),
+                _ => crate::look::wallpaper_file_name(path, &head[..n]),
+            };
+            detail.get_or_insert_with(|| file.clone());
+            value.insert("file".into(), file.into());
+            value.insert("localPath".into(), path.clone().into());
         }
+        if let Some(mac) = &look.mac_wallpaper {
+            value.insert("mac".into(), serde_json::to_value(mac).unwrap_or_default());
+            if let Some(name) = &look.wallpaper_name {
+                value.insert("name".into(), name.clone().into());
+            }
+            if still.is_some() {
+                detail = detail.map(|d| format!("{d} · a still picture on Windows and Linux"));
+            }
+        }
+        // Without a still picture, only another Mac can show it.
+        let scope = if still.is_some() {
+            Scope::Everywhere
+        } else {
+            Scope::Os { os: Os::Macos }
+        };
+        push(
+            "look:wallpaper",
+            scope,
+            Value::Object(value),
+            "Wallpaper",
+            detail.unwrap_or_else(|| "Wallpaper".into()),
+        );
+    }
+    if let Some(saver) = &look.screensaver {
+        push(
+            "look:screensaver",
+            Scope::Os { os },
+            serde_json::to_value(saver).unwrap_or_default(),
+            "Screen saver",
+            format!("{} · {} only", saver.name, os_name(os)),
+        );
     }
     if let Some(accent) = &look.accent {
         let mut shown = accent.clone();
         shown[..1].make_ascii_uppercase();
         push(
             "look:accent-color",
+            Scope::Everywhere,
             json!({ "accent": accent }),
             "Accent color",
             shown,
@@ -641,6 +680,7 @@ pub fn look(look: &crate::look::Look) -> Vec<Candidate> {
     if let Some(minutes) = look.idle_minutes {
         push(
             "look:idle-lock",
+            Scope::Everywhere,
             json!({ "minutes": minutes }),
             "Lock the screen after",
             if minutes == 0 {
@@ -651,6 +691,26 @@ pub fn look(look: &crate::look::Look) -> Vec<Candidate> {
         );
     }
     out
+}
+
+/// A name that's safe as a file name everywhere.
+fn file_safe(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_".contains(c) {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned.is_empty() {
+        "Wallpaper".into()
+    } else {
+        cleaned
+    }
 }
 
 /// A folder the person picked to sync (`folder:~/Documents/Notes`). It must be inside the
@@ -917,6 +977,7 @@ mod tests {
                 wallpaper: None,
                 accent: Some("purple".into()),
                 idle_minutes: Some(5),
+                ..Default::default()
             },
             dev: DevSetup::default(),
             default_browser: None,

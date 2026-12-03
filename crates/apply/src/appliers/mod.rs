@@ -72,6 +72,7 @@ pub fn builtin(
         Box::new(desktop::Wallpaper::new(os, shell.clone(), files())),
         Box::new(desktop::AccentColor::new(os, shell.clone())),
         Box::new(desktop::IdleLock::new(os, shell.clone())),
+        Box::new(desktop::ScreenSaver::new(os, shell.clone(), files())),
         Box::new(settings::Settings::new(os, shell.clone())),
         Box::new(default_browser::DefaultBrowser::new(
             os,

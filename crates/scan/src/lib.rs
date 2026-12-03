@@ -6,6 +6,7 @@ pub mod default_browser;
 pub mod dev;
 pub mod fonts;
 pub mod look;
+pub mod mac_wallpaper;
 pub mod saves;
 pub mod settings;
 pub mod share;

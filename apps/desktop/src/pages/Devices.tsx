@@ -185,6 +185,7 @@ export function itemName(item: SyncItem): string {
   if (item.id === "look:wallpaper") return "Wallpaper";
   if (item.id === "look:accent-color") return "Accent color";
   if (item.id === "look:idle-lock") return "Lock the screen after";
+  if (item.id === "look:screensaver") return "Screen saver";
   if (typeof item.value.path === "string") return item.value.path;
   if (typeof item.value.file === "string") return item.value.file;
   if (typeof item.value.browser === "string" && item.id.startsWith("bookmarks:")) {

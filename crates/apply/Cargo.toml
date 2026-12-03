@@ -18,4 +18,5 @@ base64 = "0.22"
 sha2 = "0.10"
 
 [dev-dependencies]
+plist = "1"
 tempfile = "3"
