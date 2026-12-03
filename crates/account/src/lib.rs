@@ -16,8 +16,8 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use slipstra_vault::{
-    fingerprint, parse_recovery_code, recovery_code, vault_verifier, wrap_profile_key, DeviceKey,
-    ProfileKey, Vault,
+    approval, fingerprint, parse_recovery_code, recovery_code, vault_verifier, wrap_profile_key,
+    DeviceKey, Keyring, ProfileKey, Vault,
 };
 
 use api::Api;
@@ -25,6 +25,8 @@ use store::{FileStore, SecretStore, DEVICE_KEY, DEVICE_TOKEN, PROFILE_KEY};
 
 /// The sealed ML-KEM half of the device key, in `keys/` in the data folder.
 const DEVICE_PQ_KEY: &str = "device-pq-key";
+/// The earlier profile keys, sealed under the current one (see `slipstra_vault::keyring`).
+const KEYRING: &str = "keyring";
 
 #[derive(Debug, thiserror::Error)]
 pub enum AccountError {
@@ -58,11 +60,30 @@ pub struct AccountState {
     pub device_id: String,
     /// `pending`, `approved`, or `revoked`.
     pub status: String,
-    /// Six digits to compare with the approving computer's screen.
+    /// A short hash of this computer's public key, to tell computers apart.
     pub fingerprint: String,
     /// Whether this computer holds the profile key and can sync.
     #[serde(default)]
     pub has_vault: bool,
+    /// The profile key's epoch: it goes up each time an approved computer is removed.
+    #[serde(default)]
+    pub vault_epoch: u32,
+    /// While waiting for approval: the code to type on a computer already in use.
+    #[serde(default)]
+    pub approval_code: Option<String>,
+    /// The tag published for [`AccountState::approval_code`], kept to avoid redoing Argon2id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_tag: Option<String>,
+}
+
+/// What removing a computer did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Revoked {
+    /// The new recovery code, when the profile key changed: the old one no longer works.
+    pub recovery_code: Option<String>,
+    /// Computers that couldn't be given the new key and need approving again.
+    pub needs_approval: Vec<String>,
 }
 
 /// Result of entering the emailed code.
@@ -182,21 +203,38 @@ impl Account {
         Ok(key)
     }
 
-    fn profile_key(&self) -> Result<Option<ProfileKey>> {
-        self.secrets
-            .get(PROFILE_KEY)?
-            .map(|b64| decode_key(&b64).map(ProfileKey::from_bytes))
-            .transpose()
+    /// The keyring, once this computer holds the profile key: the current key from the
+    /// keychain, the earlier ones from `keys/keyring`.
+    fn keyring(&self) -> Result<Option<Keyring>> {
+        let Some(b64) = self.secrets.get(PROFILE_KEY)? else {
+            return Ok(None);
+        };
+        let current = ProfileKey::from_bytes(decode_key(&b64)?);
+        let epoch = self.state()?.map(|s| s.vault_epoch).unwrap_or(0);
+        let sealed = self.keys.get(KEYRING)?;
+        Ok(Some(Keyring::open(current, epoch, sealed.as_deref())?))
     }
 
-    fn store_profile_key(&self, key: &ProfileKey) -> Result<()> {
-        self.secrets.set(PROFILE_KEY, &B64.encode(key.as_bytes()))?;
+    /// Keep `keyring` as this computer's; the caller records its epoch in the state.
+    fn store_keyring(&self, keyring: &Keyring) -> Result<()> {
+        match keyring.seal() {
+            Some(sealed) => self.keys.set(KEYRING, &sealed)?,
+            None => self.keys.delete(KEYRING)?,
+        }
+        self.secrets
+            .set(PROFILE_KEY, &B64.encode(keyring.current().as_bytes()))?;
+        Ok(())
+    }
+
+    fn forget_keyring(&self) -> Result<()> {
+        self.secrets.delete(PROFILE_KEY)?;
+        self.keys.delete(KEYRING)?;
         Ok(())
     }
 
     /// The vault for syncing, once this computer is approved and holds the profile key.
     pub fn vault(&self) -> Result<Option<Vault>> {
-        Ok(self.profile_key()?.map(|k| Vault::new(&k)))
+        Ok(self.keyring()?.map(|k| Vault::with_keyring(&k)))
     }
 
     /// The device token for the sync connection.
@@ -235,7 +273,7 @@ impl Account {
     }
 
     /// Step 2: enter the code. The first computer on an account creates the vault and gets the
-    /// recovery code; later ones wait for approval.
+    /// recovery code; later ones get an approval code to type on a computer already in use.
     pub async fn finish_sign_in(
         &self,
         api_url: &str,
@@ -246,19 +284,29 @@ impl Account {
     ) -> Result<SignedIn> {
         let device = self.device_key()?;
         let public = device.public();
+        let approval_code = approval::new_code();
+        let approval_tag = approval_tag(&approval_code, &public).await?;
         let api = Api::new(api_url);
         let res = api
-            .verify(email, code, device_name, os, &B64.encode(&public))
+            .verify(
+                email,
+                code,
+                device_name,
+                os,
+                &B64.encode(&public),
+                &approval_tag,
+            )
             .await?;
         self.secrets.set(DEVICE_TOKEN, &res.token)?;
-        // A different account's profile key must never be reused.
-        self.secrets.delete(PROFILE_KEY)?;
+        // A different account's keys must never be reused.
+        self.forget_keyring()?;
         let mut recovery = None;
         if res.new_account {
-            let key = ProfileKey::generate();
-            self.store_profile_key(&key)?;
-            api.set_verifier(&res.token, &vault_verifier(&key)).await?;
-            recovery = Some(recovery_code(&key));
+            let keyring = Keyring::first(ProfileKey::generate());
+            self.store_keyring(&keyring)?;
+            api.set_verifier(&res.token, &vault_verifier(keyring.current()))
+                .await?;
+            recovery = Some(recovery_code(keyring.current()));
         }
         let state = AccountState {
             api_url: api_url.trim_end_matches('/').into(),
@@ -268,6 +316,9 @@ impl Account {
             status: res.status,
             fingerprint: fingerprint(&public),
             has_vault: res.new_account,
+            vault_epoch: 0,
+            approval_code: (!res.new_account).then_some(approval_code),
+            approval_tag: (!res.new_account).then_some(approval_tag),
         };
         self.save(&state)?;
         Ok(SignedIn {
@@ -276,7 +327,9 @@ impl Account {
         })
     }
 
-    /// Check with the server; a newly approved computer picks up its profile key here.
+    /// Check with the server. A computer waiting for approval publishes its approval tag; a
+    /// newly approved one picks up its profile key; one already approved picks up a new key
+    /// after another computer was removed.
     pub async fn refresh(&self) -> Result<AccountState> {
         let (mut state, token, api) = self.signed_in()?;
         let me = match api.me(&token).await {
@@ -284,7 +337,9 @@ impl Account {
             Err(AccountError::SignedOut(_)) => {
                 state.status = "revoked".into();
                 state.has_vault = false;
-                self.secrets.delete(PROFILE_KEY)?;
+                state.approval_code = None;
+                state.approval_tag = None;
+                self.forget_keyring()?;
                 self.secrets.delete(DEVICE_TOKEN)?;
                 self.save(&state)?;
                 return Ok(state);
@@ -293,35 +348,87 @@ impl Account {
         };
         state.status = me.status.clone();
         let device = self.device_key()?;
-        if me.status == "approved" && self.profile_key()?.is_none() {
-            if let Some(wrapped) = &me.wrapped_key {
-                let key = device.unwrap_profile_key(wrapped)?;
-                self.store_profile_key(&key)?;
-            }
-        }
-        // Once this computer holds the profile key, the server needn't keep the wrapped copy:
-        // a copy left there is one more thing to steal. This also cleans up after computers
-        // approved before this was done. Best effort; the next refresh tries again.
-        if me.wrapped_key.is_some() && self.profile_key()?.is_some() {
-            let _ = api.key_received(&token).await;
-        }
-        // A computer that signed in before device keys were hybrid registers its new public
-        // key, so it can be approved (or re-approved) with a post-quantum wrapped key.
-        // Best effort, like above. The fingerprint shown is always that of the key the server
-        // has, since that's the one an approving computer sees.
         let public = device.public();
         let registered = decode_public(&me.public_key).ok();
-        if registered.as_deref() == Some(public.as_slice())
-            || api
-                .set_public_key(&token, &B64.encode(&public))
-                .await
-                .is_ok()
-        {
-            state.fingerprint = fingerprint(&public);
-        } else if let Some(k) = registered {
+
+        // Register the hybrid public key, and while waiting, the approval tag that goes with
+        // it. Best effort: the next refresh tries again.
+        if me.status == "pending" {
+            let code = match state.approval_code.clone() {
+                Some(c) => c,
+                None => approval::new_code(),
+            };
+            let tag = match (&state.approval_code, &state.approval_tag) {
+                (Some(_), Some(t)) => t.clone(),
+                _ => approval_tag(&code, &public).await?,
+            };
+            state.approval_code = Some(code);
+            state.approval_tag = Some(tag.clone());
+            if registered.as_deref() != Some(public.as_slice())
+                || me.approval_tag.as_deref() != Some(tag.as_str())
+            {
+                let _ = api
+                    .set_public_key(&token, &B64.encode(&public), Some(&tag))
+                    .await;
+            }
+        } else if registered.as_deref() != Some(public.as_slice()) {
+            let _ = api.set_public_key(&token, &B64.encode(&public), None).await;
+        }
+
+        if me.status == "approved" {
+            let local = self.keyring()?;
+            match (local, &me.wrapped_key) {
+                // Just approved: the key must carry the tag of the computer the person typed
+                // this computer's approval code on.
+                (None, Some(stored)) => {
+                    let code = state.approval_code.clone().ok_or_else(|| {
+                        AccountError::Invalid("this computer has no approval code".into())
+                    })?;
+                    let key = approval_key(&code, &public).await?;
+                    let wrapped = key.check_wrapped(&public, stored)?;
+                    let current = device.unwrap_profile_key(wrapped)?;
+                    let keyring = Keyring::open(current, me.vault_epoch, me.keyring.as_deref())?;
+                    self.store_keyring(&keyring)?;
+                    state.vault_epoch = keyring.epoch();
+                    state.approval_code = None;
+                    state.approval_tag = None;
+                    let _ = api.key_received(&token, keyring.epoch()).await;
+                }
+                // Another computer was removed and the profile key changed. The new keyring
+                // must hold the key this computer has, which shows it came from a computer on
+                // this account, not the server.
+                (Some(local), Some(stored)) if me.vault_epoch > local.epoch() => {
+                    let (wrapped, _) = approval::split_tagged(stored);
+                    let current = device.unwrap_profile_key(wrapped)?;
+                    let keyring = Keyring::open(current, me.vault_epoch, me.keyring.as_deref())?;
+                    if !local.is_continued_by(&keyring) {
+                        return Err(AccountError::Invalid(
+                            "the new profile key doesn't continue this computer's: not using it"
+                                .into(),
+                        ));
+                    }
+                    self.store_keyring(&keyring)?;
+                    state.vault_epoch = keyring.epoch();
+                    let _ = api.key_received(&token, keyring.epoch()).await;
+                }
+                // A copy the server still holds: it needn't, and a copy left there is one
+                // more thing to steal.
+                (Some(local), Some(_)) => {
+                    let _ = api.key_received(&token, local.epoch()).await;
+                }
+                _ => {}
+            }
+        }
+
+        let public_now = if registered.as_deref() == Some(public.as_slice()) {
+            Some(public.clone())
+        } else {
+            registered
+        };
+        if let Some(k) = public_now {
             state.fingerprint = fingerprint(&k);
         }
-        state.has_vault = self.profile_key()?.is_some();
+        state.has_vault = self.keyring()?.is_some();
         self.save(&state)?;
         Ok(state)
     }
@@ -346,13 +453,14 @@ impl Account {
             .collect())
     }
 
-    /// Approve a waiting computer: hand it the profile key, encrypted to its hybrid device key.
-    /// The person should first check that its fingerprint matches what that computer shows.
-    /// A computer still on an older Slipstra (an X25519-only key) is refused until it updates.
-    pub async fn approve(&self, device_id: &str) -> Result<()> {
+    /// Approve a waiting computer with the approval code it shows. The code proves which
+    /// computer it is (its approval tag must match), and the wrapped key carries a tag made with
+    /// it, so that computer knows the key came from here.
+    pub async fn approve(&self, device_id: &str, code: &str) -> Result<()> {
         let id = valid_device_id(device_id)?;
+        approval::normalize_code(code)?;
         let (_, token, api) = self.signed_in()?;
-        let key = self.profile_key()?.ok_or_else(|| {
+        let keyring = self.keyring()?.ok_or_else(|| {
             AccountError::Invalid("this computer can't approve others until it's approved".into())
         })?;
         let target = api
@@ -361,22 +469,94 @@ impl Account {
             .into_iter()
             .find(|d| d.id == id && d.status == "pending")
             .ok_or_else(|| AccountError::Invalid("no computer waiting with that id".into()))?;
-        let wrapped = wrap_profile_key(&key, &decode_public(&target.public_key)?)?;
-        api.approve(&token, id, &wrapped).await
+        let public = decode_public(&target.public_key)?;
+        let tag = match (
+            &target.approval_tag,
+            slipstra_vault::device::is_hybrid(&public),
+        ) {
+            (Some(t), true) => t.clone(),
+            _ => return Err(slipstra_vault::VaultError::OlderDevice.into()),
+        };
+        let key = approval_key(code, &public).await?;
+        if !key.check_device_tag(&public, &tag) {
+            return Err(AccountError::Invalid(format!(
+                "that isn't the code {} shows: check its screen and type it again",
+                target.name
+            )));
+        }
+        let wrapped = wrap_profile_key(keyring.current(), &public)?;
+        api.approve(&token, id, &key.tag_wrapped(&public, &wrapped))
+            .await
     }
 
-    pub async fn revoke(&self, device_id: &str) -> Result<()> {
+    /// Remove a computer. Removing an approved computer (not this one) also changes the
+    /// profile key: the remaining computers get the new one, the removed one can't read
+    /// anything written from now on, and there's a new recovery code to save.
+    pub async fn revoke(&self, device_id: &str) -> Result<Revoked> {
         let id = valid_device_id(device_id)?;
-        let (_, token, api) = self.signed_in()?;
-        api.revoke(&token, id).await
+        let (state, token, api) = self.signed_in()?;
+        let devices = api.devices(&token).await?;
+        let target = devices.iter().find(|d| d.id == id);
+        let keyring = self.keyring()?;
+        let (Some(target), Some(keyring)) = (target, keyring) else {
+            api.revoke(&token, id, None).await?;
+            return Ok(Revoked::default());
+        };
+        if target.status != "approved" || id == state.device_id {
+            api.revoke(&token, id, None).await?;
+            return Ok(Revoked::default());
+        }
+
+        let next = keyring.rotate();
+        let mut wraps = Vec::new();
+        let mut needs_approval = Vec::new();
+        for d in &devices {
+            if d.id == id || d.id == state.device_id || d.status != "approved" {
+                continue;
+            }
+            // A computer that hasn't picked up its key, still has an X25519-only key, or runs an
+            // app that doesn't understand key epochs can't be handed the new one: the server
+            // sets it back to waiting for approval, which also stops it syncing.
+            let public = decode_public(&d.public_key).ok();
+            let ready = !d.key_pending && d.key_epochs;
+            match public.filter(|p| ready && slipstra_vault::device::is_hybrid(p)) {
+                Some(p) => wraps.push(api::RotationWrap {
+                    device_id: d.id.clone(),
+                    wrapped_key: wrap_profile_key(next.current(), &p)?,
+                }),
+                None => needs_approval.push(d.name.clone()),
+            }
+        }
+        let rotation = api::Rotation {
+            from_epoch: keyring.epoch(),
+            epoch: next.epoch(),
+            keyring: next.seal().expect("epochs above 0 have a keyring"),
+            verifier: vault_verifier(next.current()),
+            wraps,
+        };
+        api.revoke(&token, id, Some(&rotation)).await?;
+        self.store_keyring(&next)?;
+        let mut state = state;
+        state.vault_epoch = next.epoch();
+        self.save(&state)?;
+        Ok(Revoked {
+            recovery_code: Some(recovery_code(next.current())),
+            needs_approval,
+        })
     }
 
     /// Approve this computer with the recovery code instead of another computer.
     pub async fn recover(&self, code: &str) -> Result<AccountState> {
-        let key = parse_recovery_code(code)?;
-        let (_, token, api) = self.signed_in()?;
-        api.recover(&token, &vault_verifier(&key)).await?;
-        self.store_profile_key(&key)?;
+        let current = parse_recovery_code(code)?;
+        let (mut state, token, api) = self.signed_in()?;
+        api.recover(&token, &vault_verifier(&current)).await?;
+        let me = api.me(&token).await?;
+        let keyring = Keyring::open(current, me.vault_epoch, me.keyring.as_deref())?;
+        self.store_keyring(&keyring)?;
+        state.vault_epoch = keyring.epoch();
+        state.approval_code = None;
+        state.approval_tag = None;
+        self.save(&state)?;
         self.refresh().await
     }
 
@@ -384,15 +564,28 @@ impl Account {
     /// The device key is kept so the computer keeps one identity.
     pub async fn sign_out(&self) -> Result<()> {
         if let Ok((state, token, api)) = self.signed_in() {
-            let _ = api.revoke(&token, &state.device_id).await;
+            let _ = api.revoke(&token, &state.device_id, None).await;
         }
         self.secrets.delete(DEVICE_TOKEN)?;
-        self.secrets.delete(PROFILE_KEY)?;
+        self.forget_keyring()?;
         match std::fs::remove_file(&self.state_path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
     }
+}
+
+/// The approval key for `code` and `public`, off the async threads: Argon2id takes a second.
+async fn approval_key(code: &str, public: &[u8]) -> Result<approval::ApprovalKey> {
+    let (code, public) = (code.to_string(), public.to_vec());
+    tokio::task::spawn_blocking(move || approval::ApprovalKey::derive(&code, &public))
+        .await
+        .map_err(|e| AccountError::Invalid(e.to_string()))?
+        .map_err(Into::into)
+}
+
+async fn approval_tag(code: &str, public: &[u8]) -> Result<String> {
+    Ok(approval_key(code, public).await?.device_tag(public))
 }
 
 #[cfg(test)]

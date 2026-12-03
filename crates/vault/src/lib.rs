@@ -12,9 +12,12 @@
 //!   has it. A device key is hybrid, X25519 plus ML-KEM-768, so the wrapped key stays safe even
 //!   against a future quantum computer (see [`device`]). Both screens show the same short
 //!   [`fingerprint`] so the user can check they're approving the right computer.
-//! - The **recovery code** is the profile key written out for people, with a checksum.
+//! - The **recovery code** is the current profile key written out for people, with a checksum.
+//! - Removing a computer changes the profile key: see [`keyring`].
 
+pub mod approval;
 pub mod device;
+pub mod keyring;
 mod recovery;
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -30,9 +33,11 @@ use slipstra_core::{Hlc, Item, Scope};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 pub use device::{fingerprint, wrap_profile_key, DeviceKey};
+pub use keyring::Keyring;
 pub use recovery::{parse_recovery_code, recovery_code};
 
 const FORMAT: u8 = 1;
+const FORMAT_EPOCH: u8 = 2;
 pub(crate) const NONCE_LEN: usize = 24;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -47,6 +52,12 @@ pub enum VaultError {
     Mismatch,
     #[error("that computer runs an older Slipstra: update it, then approve it")]
     OlderDevice,
+    #[error("that approval code isn't right: {0}")]
+    ApprovalCode(String),
+    #[error("this key wasn't sent by a computer you approved with your code")]
+    Unapproved,
+    #[error("this was encrypted under key epoch {0}, which this computer doesn't have yet")]
+    UnknownEpoch(u32),
     #[error("that recovery code isn't right: {0}")]
     RecoveryCode(String),
 }
@@ -82,7 +93,7 @@ impl ProfileKey {
         &self.0
     }
 
-    fn derive(&self, info: &str) -> [u8; 32] {
+    pub(crate) fn derive(&self, info: &str) -> [u8; 32] {
         let mut out = [0u8; 32];
         Hkdf::<Sha256>::new(None, &self.0)
             .expand(info.as_bytes(), &mut out)
@@ -108,9 +119,14 @@ pub struct SealedOp {
     pub ciphertext: String,
 }
 
-/// Encrypts and decrypts items for one profile.
+/// Encrypts and decrypts items for one profile, under every key in its [`Keyring`].
+///
+/// Ciphertexts written at epoch 0 keep format 1: `0x01 | nonce | ct`, with no epoch. Later
+/// epochs write format 2: `0x02 | epoch (u32, big-endian) | nonce | ct`, with the epoch bound
+/// into the associated data.
 pub struct Vault {
-    cipher: XChaCha20Poly1305,
+    epoch: u32,
+    ciphers: std::collections::BTreeMap<u32, XChaCha20Poly1305>,
     mac_key: [u8; 32],
 }
 
@@ -135,14 +151,30 @@ fn scope_label(scope: &Scope) -> String {
 }
 
 impl Vault {
+    /// A vault that has never changed its key.
     pub fn new(profile: &ProfileKey) -> Self {
-        let mut enc = profile.derive("slipstra/v1/item-encryption");
-        let cipher = XChaCha20Poly1305::new((&enc).into());
-        enc.zeroize();
-        Self {
-            cipher,
-            mac_key: profile.derive("slipstra/v1/item-key"),
+        Self::with_keyring(&Keyring::first(profile.clone()))
+    }
+
+    pub fn with_keyring(keyring: &Keyring) -> Self {
+        let mut ciphers = std::collections::BTreeMap::new();
+        for epoch in 0..=keyring.epoch() {
+            if let Some(key) = keyring.key(epoch) {
+                let mut enc = key.derive("slipstra/v1/item-encryption");
+                ciphers.insert(epoch, XChaCha20Poly1305::new((&enc).into()));
+                enc.zeroize();
+            }
         }
+        Self {
+            epoch: keyring.epoch(),
+            ciphers,
+            mac_key: keyring.root().derive("slipstra/v1/item-key"),
+        }
+    }
+
+    /// The epoch new ciphertexts are written under.
+    pub fn epoch(&self) -> u32 {
+        self.epoch
     }
 
     /// The opaque hub key for an item id on a scope layer: 64 lowercase hex characters.
@@ -156,28 +188,73 @@ impl Vault {
         hex(&mac.finalize().into_bytes())
     }
 
-    fn aad(key: &str, version: &Hlc) -> Vec<u8> {
-        format!("slipstra/v1\0{key}\0{version}").into_bytes()
+    /// Encrypt `msg` under the current epoch. `context` is bound in as associated data.
+    fn encrypt(&self, context: &str, msg: &[u8]) -> Vec<u8> {
+        let nonce: [u8; NONCE_LEN] = random();
+        let cipher = &self.ciphers[&self.epoch];
+        let (header, aad) = if self.epoch == 0 {
+            (vec![FORMAT], format!("slipstra/v1\0{context}"))
+        } else {
+            let mut h = vec![FORMAT_EPOCH];
+            h.extend_from_slice(&self.epoch.to_be_bytes());
+            (h, format!("slipstra/v2\0{}\0{context}", self.epoch))
+        };
+        let ct = cipher
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg,
+                    aad: aad.as_bytes(),
+                },
+            )
+            .expect("encryption with a valid key can't fail");
+        let mut out = Vec::with_capacity(header.len() + NONCE_LEN + ct.len());
+        out.extend_from_slice(&header);
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&ct);
+        out
+    }
+
+    /// Decrypt what [`Vault::encrypt`] wrote, under whichever epoch it names.
+    fn decrypt(&self, context: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+        let (&format, rest) = bytes
+            .split_first()
+            .ok_or_else(|| VaultError::Damaged("empty".into()))?;
+        let (epoch, aad, rest) = match format {
+            FORMAT => (0, format!("slipstra/v1\0{context}"), rest),
+            FORMAT_EPOCH => {
+                if rest.len() < 4 {
+                    return Err(VaultError::Damaged("too short".into()));
+                }
+                let (e, rest) = rest.split_at(4);
+                let epoch = u32::from_be_bytes(e.try_into().expect("length checked"));
+                (epoch, format!("slipstra/v2\0{epoch}\0{context}"), rest)
+            }
+            f => return Err(VaultError::Format(f)),
+        };
+        if rest.len() < NONCE_LEN {
+            return Err(VaultError::Damaged("too short".into()));
+        }
+        let cipher = self
+            .ciphers
+            .get(&epoch)
+            .ok_or(VaultError::UnknownEpoch(epoch))?;
+        let (nonce, ct) = rest.split_at(NONCE_LEN);
+        cipher
+            .decrypt(
+                XNonce::from_slice(nonce),
+                Payload {
+                    msg: ct,
+                    aad: aad.as_bytes(),
+                },
+            )
+            .map_err(|_| VaultError::Decrypt)
     }
 
     pub fn seal(&self, item: &Item) -> SealedOp {
         let key = self.item_key(&item.id, &item.scope);
         let plaintext = serde_json::to_vec(item).expect("items always serialize");
-        let nonce: [u8; NONCE_LEN] = random();
-        let ct = self
-            .cipher
-            .encrypt(
-                XNonce::from_slice(&nonce),
-                Payload {
-                    msg: &plaintext,
-                    aad: &Self::aad(&key, &item.version),
-                },
-            )
-            .expect("encryption with a valid key can't fail");
-        let mut out = Vec::with_capacity(1 + NONCE_LEN + ct.len());
-        out.push(FORMAT);
-        out.extend_from_slice(&nonce);
-        out.extend_from_slice(&ct);
+        let out = self.encrypt(&format!("{key}\0{}", item.version), &plaintext);
         SealedOp {
             key,
             version: item.version.clone(),
@@ -195,52 +272,14 @@ impl Vault {
         hex(&mac.finalize().into_bytes())
     }
 
-    fn blob_aad(id: &str) -> Vec<u8> {
-        format!("slipstra/v1\0blob\0{id}").into_bytes()
-    }
-
     /// Encrypt a blob for upload under `id`.
     pub fn seal_blob(&self, id: &str, content: &[u8]) -> Vec<u8> {
-        let nonce: [u8; NONCE_LEN] = random();
-        let ct = self
-            .cipher
-            .encrypt(
-                XNonce::from_slice(&nonce),
-                Payload {
-                    msg: content,
-                    aad: &Self::blob_aad(id),
-                },
-            )
-            .expect("encryption with a valid key can't fail");
-        let mut out = Vec::with_capacity(1 + NONCE_LEN + ct.len());
-        out.push(FORMAT);
-        out.extend_from_slice(&nonce);
-        out.extend_from_slice(&ct);
-        out
+        self.encrypt(&format!("blob\0{id}"), content)
     }
 
     /// Decrypt a downloaded blob and check it is the content `id` names.
     pub fn open_blob(&self, id: &str, sealed: &[u8]) -> Result<Vec<u8>> {
-        let (&format, rest) = sealed
-            .split_first()
-            .ok_or_else(|| VaultError::Damaged("empty".into()))?;
-        if format != FORMAT {
-            return Err(VaultError::Format(format));
-        }
-        if rest.len() < NONCE_LEN {
-            return Err(VaultError::Damaged("too short".into()));
-        }
-        let (nonce, ct) = rest.split_at(NONCE_LEN);
-        let content = self
-            .cipher
-            .decrypt(
-                XNonce::from_slice(nonce),
-                Payload {
-                    msg: ct,
-                    aad: &Self::blob_aad(id),
-                },
-            )
-            .map_err(|_| VaultError::Decrypt)?;
+        let content = self.decrypt(&format!("blob\0{id}"), sealed)?;
         if self.blob_id(&content) != id {
             return Err(VaultError::Mismatch);
         }
@@ -252,26 +291,7 @@ impl Vault {
         let bytes = B64
             .decode(&op.ciphertext)
             .map_err(|e| VaultError::Damaged(e.to_string()))?;
-        let (&format, rest) = bytes
-            .split_first()
-            .ok_or_else(|| VaultError::Damaged("empty".into()))?;
-        if format != FORMAT {
-            return Err(VaultError::Format(format));
-        }
-        if rest.len() < NONCE_LEN {
-            return Err(VaultError::Damaged("too short".into()));
-        }
-        let (nonce, ct) = rest.split_at(NONCE_LEN);
-        let plaintext = self
-            .cipher
-            .decrypt(
-                XNonce::from_slice(nonce),
-                Payload {
-                    msg: ct,
-                    aad: &Self::aad(&op.key, &op.version),
-                },
-            )
-            .map_err(|_| VaultError::Decrypt)?;
+        let plaintext = self.decrypt(&format!("{}\0{}", op.key, op.version), &bytes)?;
         let item: Item =
             serde_json::from_slice(&plaintext).map_err(|e| VaultError::Damaged(e.to_string()))?;
         if item.version != op.version || self.item_key(&item.id, &item.scope) != op.key {

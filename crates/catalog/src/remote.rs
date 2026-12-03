@@ -3,7 +3,9 @@
 //! hand-written apps in `catalog/apps`.
 //!
 //! The agent downloads it from `GET /v1/catalog/apps` and trusts it only when its Ed25519
-//! signature checks out against the key built in from `catalog/signing-key.pub`. A verified
+//! signature checks out against the key built in from `catalog/signing-key.pub`, and, in a
+//! build with a key in `catalog/signing-key-mldsa65.pub`, its ML-DSA-65 signature too: a
+//! hybrid signature, so forging one takes breaking both. A verified
 //! copy is kept in the data folder, so a computer that's offline, or an API that's down,
 //! keeps the last good catalog; with no good copy at all, the built-in catalog is used.
 //!
@@ -25,9 +27,27 @@ pub const FORMAT: u32 = 1;
 /// The public half of the catalog signing key, or `none` until one is made.
 const SIGNING_KEY: &str = include_str!("../../../catalog/signing-key.pub");
 
+/// The public half of the ML-DSA-65 catalog key, or `none` until one is made.
+const SIGNING_KEY_PQ: &str = include_str!("../../../catalog/signing-key-mldsa65.pub");
+
+/// An ML-DSA-65 public key's length in bytes.
+const ML_DSA_65_PUBLIC_LEN: usize = 1952;
+
 /// The signing key, if this build has one.
 pub fn signing_key() -> Option<[u8; 32]> {
     decode_key(SIGNING_KEY)
+}
+
+/// The ML-DSA-65 signing key, if this build has one. With it, a catalog needs both signatures.
+fn pq_signing_key() -> Option<Vec<u8>> {
+    decode_pq_key(SIGNING_KEY_PQ)
+}
+
+fn decode_pq_key(text: &str) -> Option<Vec<u8>> {
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(text.trim())
+        .ok()?;
+    (key.len() == ML_DSA_65_PUBLIC_LEN).then_some(key)
 }
 
 fn decode_key(text: &str) -> Option<[u8; 32]> {
@@ -130,18 +150,44 @@ fn valid_app(app: &RemoteApp) -> bool {
             .all(|c| c.is_finite() && (0.0..=1.0).contains(c))
 }
 
-/// Check `bytes` against `signature` (standard base64) with `key`, then read it. Apps that
-/// don't pass the same checks as hand-written ones are left out rather than failing the lot.
+/// Check `bytes` against `signature` with `key` (and this build's ML-DSA-65 key, if it has
+/// one), then read it. `signature` is the Ed25519 signature in standard base64, then a space
+/// and the ML-DSA-65 one when there is one. Apps that don't pass the same checks as
+/// hand-written ones are left out rather than failing the lot.
 pub fn verify(bytes: &[u8], signature: &str, key: &[u8; 32]) -> Result<Generated, RemoteError> {
+    verify_with(bytes, signature, key, pq_signing_key().as_deref())
+}
+
+fn verify_with(
+    bytes: &[u8],
+    signature: &str,
+    key: &[u8; 32],
+    pq_key: Option<&[u8]>,
+) -> Result<Generated, RemoteError> {
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let mut parts = signature.split_whitespace();
+    let (ed, pq) = (parts.next().unwrap_or(""), parts.next());
+    if parts.next().is_some() {
+        return Err(RemoteError::BadSignature);
+    }
     let key = VerifyingKey::from_bytes(key).map_err(|_| RemoteError::NoKey)?;
-    let sig: [u8; 64] = base64::engine::general_purpose::STANDARD
-        .decode(signature.trim())
+    let sig: [u8; 64] = b64
+        .decode(ed)
         .ok()
         .and_then(|s| s.try_into().ok())
         .ok_or(RemoteError::BadSignature)?;
     key.verify(bytes, &Signature::from_bytes(&sig))
         .map_err(|_| RemoteError::BadSignature)?;
+    if let Some(pq_key) = pq_key {
+        use aws_lc_rs::signature::{UnparsedPublicKey, ML_DSA_65};
+        let sig = pq
+            .and_then(|s| b64.decode(s).ok())
+            .ok_or(RemoteError::BadSignature)?;
+        UnparsedPublicKey::new(&ML_DSA_65, pq_key)
+            .verify(bytes, &sig)
+            .map_err(|_| RemoteError::BadSignature)?;
+    }
     let raw: RemoteCatalog =
         serde_json::from_slice(bytes).map_err(|e| RemoteError::Invalid(e.to_string()))?;
     if raw.format != FORMAT {
@@ -419,8 +465,64 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A key and signature made by `@noble/post-quantum`, which signs catalogs in the API.
+    fn noble_vector() -> (Vec<u8>, String, Vec<u8>) {
+        let text = include_str!("../testdata/mldsa65-noble.txt");
+        let mut lines = text.lines();
+        let pk = decode_pq_key(lines.next().unwrap()).expect("a 1952-byte key");
+        let sig = lines.next().unwrap().to_string();
+        let msg = lines.next().unwrap().as_bytes().to_vec();
+        (pk, sig, msg)
+    }
+
+    #[test]
+    fn needs_both_signatures_once_built_with_an_ml_dsa_key() {
+        let k = key();
+        let ed = k.verifying_key().to_bytes();
+        let (pq_key, pq_sig, msg) = noble_vector();
+        let (_, ed_sig) = signed(&k, std::str::from_utf8(&msg).unwrap());
+        let both = format!("{ed_sig} {pq_sig}");
+
+        assert!(verify_with(&msg, &both, &ed, Some(&pq_key)).is_ok());
+        // Only the Ed25519 half: refused.
+        assert_eq!(
+            verify_with(&msg, &ed_sig, &ed, Some(&pq_key)),
+            Err(RemoteError::BadSignature)
+        );
+        // A changed ML-DSA signature or another key: refused.
+        let mut bad = base64::engine::general_purpose::STANDARD
+            .decode(&pq_sig)
+            .unwrap();
+        bad[100] ^= 1;
+        let bad = base64::engine::general_purpose::STANDARD.encode(bad);
+        assert_eq!(
+            verify_with(&msg, &format!("{ed_sig} {bad}"), &ed, Some(&pq_key)),
+            Err(RemoteError::BadSignature)
+        );
+        let mut other = pq_key.clone();
+        other[0] ^= 1;
+        assert_eq!(
+            verify_with(&msg, &both, &ed, Some(&other)),
+            Err(RemoteError::BadSignature)
+        );
+        // A good ML-DSA half doesn't excuse a bad Ed25519 one.
+        let (_, other_ed) = signed(&key(), std::str::from_utf8(&msg).unwrap());
+        assert_eq!(
+            verify_with(&msg, &format!("{other_ed} {pq_sig}"), &ed, Some(&pq_key)),
+            Err(RemoteError::BadSignature)
+        );
+        // A build without an ML-DSA key reads either.
+        assert!(verify_with(&msg, &both, &ed, None).is_ok());
+        assert!(verify_with(&msg, &ed_sig, &ed, None).is_ok());
+        assert_eq!(
+            verify_with(&msg, &format!("{both} extra"), &ed, None),
+            Err(RemoteError::BadSignature)
+        );
+    }
+
     #[test]
     fn no_key_means_built_in_only() {
+        assert_eq!(decode_pq_key("none"), None);
         assert_eq!(decode_key("none"), None);
         assert!(decode_key(&base64::engine::general_purpose::STANDARD.encode([7u8; 32])).is_some());
     }

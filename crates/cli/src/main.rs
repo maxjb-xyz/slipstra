@@ -59,7 +59,7 @@ enum Command {
     Account,
     /// List the computers on your account.
     Devices,
-    /// Approve a computer waiting to join. Check its six digits match first.
+    /// Approve a computer waiting to join, with the approval code it shows.
     Approve { device_id: String },
     /// Sign a computer out of your account.
     Revoke { device_id: String },
@@ -201,9 +201,10 @@ fn print_account(state: &Value) {
         }
         "approved" => println!("Approved; picking up your encryption key on the next check."),
         "pending" => println!(
-            "Waiting for approval. On a computer you already use, run `slipstra devices` and \
-             approve the one showing {}. Or run `slipstra recover` with your recovery code.",
-            s(state, "fingerprint")
+            "Waiting for approval. On a computer you already use, run `slipstra devices`, then \
+             `slipstra approve <id>` and type this computer's approval code: {}\n\
+             Or run `slipstra recover` with your recovery code.",
+            s(state, "approvalCode")
         ),
         other => println!("This computer was signed out ({other}). Sign in again."),
     }
@@ -517,12 +518,30 @@ async fn run() -> anyhow::Result<()> {
             }
         }
         Command::Approve { device_id } => {
-            agent(Request::ApproveDevice { device_id }).await?;
+            let code = prompt("Approval code shown on that computer: ")?;
+            agent(Request::ApproveDevice { device_id, code }).await?;
             println!("Approved. It will start syncing within a few seconds.");
         }
         Command::Revoke { device_id } => {
-            agent(Request::RevokeDevice { device_id }).await?;
+            let resp = agent(Request::RevokeDevice { device_id }).await?;
             println!("Signed out that computer.");
+            if let Response::Revoked { result } = resp {
+                if let Some(code) = result.get("recoveryCode").and_then(|c| c.as_str()) {
+                    println!(
+                        "Your profile key changed, so it can't read anything new. Save your new \
+                         recovery code; the old one no longer works:\n\n    {code}\n"
+                    );
+                }
+                for name in result
+                    .get("needsApproval")
+                    .and_then(|n| n.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| n.as_str())
+                {
+                    println!("{name} needs approving again.");
+                }
+            }
         }
         Command::Recover => {
             let code = prompt("Recovery code: ")?;

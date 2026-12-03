@@ -209,9 +209,9 @@ function Waiting({ account, onDone }: { account: AccountState; onDone: () => voi
   return (
     <Panel
       title="Approve this computer"
-      lead="On a computer you already use, open Slipstra. It asks you to approve this one. Check it shows the same code:"
+      lead="On a computer you already use, open Slipstra. It asks you to approve this one: type this code there."
     >
-      <p className="fingerprint">{account.fingerprint}</p>
+      <p className="fingerprint">{account.approvalCode ?? account.fingerprint}</p>
       <p className="hint-line center">
         <span className="spinner" />
         Waiting for approval. This page moves on by itself.

@@ -16,14 +16,14 @@ The hand-written catalog (`catalog/apps`, about 76 apps) maps each app to its pa
 - **Hand-written apps always win.** The agent drops a generated app whose id or any package is in `catalog/apps`. `catalog/match-overrides.json` fixes the matcher itself: pairs that are never one app, packages never offered, packages that are one app whatever the matcher thinks.
 - **App ids are sticky.** Synced items are `app:<id>`, so a published id must not change. Each run reads the last catalog and keeps the id any of an app's packages had.
 - **Fail safe at every step.** A run publishes only if every index downloads, each has at least a set number of packages, the catalog has at least 300 apps and isn't 20% smaller than the last. Otherwise the last catalog stays. The agent downloads `GET /v1/catalog/apps` at start and every six hours, keeps a verified copy, and refuses an older one; offline or with no good copy it uses the built-in catalog.
-- **Signed.** The agent installs what the catalog names, so it only trusts a catalog with a good Ed25519 signature from the key built in from `catalog/signing-key.pub`. The Worker signs with the secret `CATALOG_SIGNING_KEY`. Every package id is checked to be a plain name in the Worker and again in the agent. The elevated helper reads the generated catalog only from the signed copy.
+- **Signed.** The agent installs what the catalog names, so it only trusts a catalog with a good Ed25519 signature from the key built in from `catalog/signing-key.pub`. The Worker signs with the secret `CATALOG_SIGNING_KEY`. Since 2026-12-03 the signature can be **hybrid**: an ML-DSA-65 signature (FIPS 204, post-quantum) alongside the Ed25519 one, made with `@noble/post-quantum` from the secret `CATALOG_SIGNING_KEY_MLDSA` (a 32-byte seed) and checked in the agent with aws-lc-rs. An agent built with a key in `catalog/signing-key-mldsa65.pub` refuses a catalog without both signatures; with `none` there, it checks Ed25519 only. The API serves the second signature in `X-Slipstra-Signature-Mldsa65`, so agents built before keep working. Every package id is checked to be a plain name in the Worker and again in the agent. The elevated helper reads the generated catalog only from the signed copy.
 - **Recognising installed apps.** A generated app is found on a Mac by the `.app` its cask installs, on Linux by the Flatpak id of its launcher, and otherwise by name only when no other generated app has that name and the name is at least three letters.
 
 ## Setup
 
 Once:
 
-1. `pnpm --filter @slipstra/api catalog keygen` writes the private key to `~/.slipstra/catalog-signing-key.jwk` (keep it, never commit it) and the public key to `catalog/signing-key.pub`. Commit that file; agents trust the catalog from the first release built with it.
+1. `pnpm --filter @slipstra/api catalog keygen` writes the private keys to `~/.slipstra/catalog-signing-key.jwk` and `~/.slipstra/catalog-signing-key-mldsa65.seed` (keep them, never commit them) and the public keys to `catalog/signing-key.pub` and `catalog/signing-key-mldsa65.pub`. It only makes the keys that don't exist yet, so running it again adds the ML-DSA key next to an existing Ed25519 one. Commit the public keys; agents trust the catalog from the first release built with them. Deploy the API before publishing a catalog with both signatures: an older Worker can't read the two-signature envelope.
 2. `pnpm --filter @slipstra/api exec wrangler login`, if this computer hasn't deployed the API before.
 
 Each time you want a fresh catalog (weekly is plenty):
@@ -32,9 +32,9 @@ Each time you want a fresh catalog (weekly is plenty):
 pnpm --filter @slipstra/api catalog publish          # add --first the very first time
 ```
 
-It downloads the indexes, keeps app ids from the catalog already in R2, signs, checks the signature against `catalog/signing-key.pub`, and uploads `catalog/apps-v1.signed` to the `slipstra-blobs` bucket. If anything fails nothing is uploaded. `catalog generate` does the same into `.catalog/` without uploading, with `review.tsv` listing every match below 0.8.
+It downloads the indexes, keeps app ids from the catalog already in R2, signs, checks the signatures against `catalog/signing-key.pub` and `catalog/signing-key-mldsa65.pub`, and uploads `catalog/apps-v1.signed` to the `slipstra-blobs` bucket. If anything fails nothing is uploaded. `catalog generate` does the same into `.catalog/` without uploading, with `review.tsv` listing every match below 0.8.
 
-After launch, on Workers Paid: `wrangler secret put CATALOG_SIGNING_KEY < ~/.slipstra/catalog-signing-key.jwk`, uncomment `triggers` in `apps/api/wrangler.jsonc` and deploy. The cron then does what `publish` does.
+After launch, on Workers Paid: `wrangler secret put CATALOG_SIGNING_KEY < ~/.slipstra/catalog-signing-key.jwk` and `wrangler secret put CATALOG_SIGNING_KEY_MLDSA < ~/.slipstra/catalog-signing-key-mldsa65.seed`, uncomment `triggers` in `apps/api/wrangler.jsonc` and deploy. The cron then does what `publish` does.
 
 ## Known gaps
 

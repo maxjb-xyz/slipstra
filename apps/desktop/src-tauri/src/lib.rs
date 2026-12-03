@@ -180,13 +180,18 @@ async fn devices() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-async fn approve_device(device_id: String) -> Result<(), String> {
-    ask(Request::ApproveDevice { device_id }).await.map(drop)
+async fn approve_device(device_id: String, code: String) -> Result<(), String> {
+    ask(Request::ApproveDevice { device_id, code })
+        .await
+        .map(drop)
 }
 
 #[tauri::command]
-async fn revoke_device(device_id: String) -> Result<(), String> {
-    ask(Request::RevokeDevice { device_id }).await.map(drop)
+async fn revoke_device(device_id: String) -> Result<serde_json::Value, String> {
+    match ask(Request::RevokeDevice { device_id }).await? {
+        Response::Revoked { result } => Ok(result),
+        _ => Err("unexpected response from the agent".into()),
+    }
 }
 
 #[tauri::command]

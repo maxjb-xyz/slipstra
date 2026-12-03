@@ -227,3 +227,133 @@ fn blobs_round_trip_and_are_bound_to_their_id() {
     *flipped.last_mut().unwrap() ^= 1;
     assert!(vault.open_blob(&id, &flipped).is_err());
 }
+
+#[test]
+fn a_new_epoch_reads_everything_and_the_old_key_reads_nothing_new() {
+    let first = Keyring::first(ProfileKey::generate());
+    let old = Vault::with_keyring(&first);
+    let before = old.seal(&item("look:dark-mode", Scope::Everywhere, V1));
+    let blob_before = old.seal_blob(&old.blob_id(b"png"), b"png");
+
+    let next = first.rotate();
+    assert_eq!(next.epoch(), 1);
+    assert!(first.is_continued_by(&next));
+    let new = Vault::with_keyring(&next);
+    // Item keys and blob ids don't change, so last-writer-wins carries on.
+    assert_eq!(
+        new.item_key("look:dark-mode", &Scope::Everywhere),
+        old.item_key("look:dark-mode", &Scope::Everywhere)
+    );
+    assert_eq!(new.blob_id(b"png"), old.blob_id(b"png"));
+    // The new key reads what the old one wrote.
+    assert_eq!(new.open(&before).unwrap().id, "look:dark-mode");
+    assert_eq!(
+        new.open_blob(&new.blob_id(b"png"), &blob_before).unwrap(),
+        b"png"
+    );
+    // What it writes now is out of the old key's reach.
+    let after = new.seal(&item("look:dark-mode", Scope::Everywhere, V2));
+    assert_eq!(B64.decode(&after.ciphertext).unwrap()[0], 2);
+    assert_eq!(old.open(&after), Err(VaultError::UnknownEpoch(1)));
+    let blob_after = new.seal_blob(&new.blob_id(b"img"), b"img");
+    assert_eq!(
+        old.open_blob(&new.blob_id(b"img"), &blob_after),
+        Err(VaultError::UnknownEpoch(1))
+    );
+    assert_eq!(new.open(&after).unwrap().version.to_string(), V2);
+}
+
+#[test]
+fn the_epoch_is_bound_into_the_ciphertext() {
+    let next = Keyring::first(ProfileKey::generate()).rotate().rotate();
+    let vault = Vault::with_keyring(&next);
+    let op = vault.seal(&item("look:dark-mode", Scope::Everywhere, V1));
+    let mut bytes = B64.decode(&op.ciphertext).unwrap();
+    // Claim it was written under epoch 1 instead of 2.
+    bytes[4] = 1;
+    let moved = SealedOp {
+        ciphertext: B64.encode(bytes),
+        ..op
+    };
+    assert_eq!(vault.open(&moved), Err(VaultError::Decrypt));
+}
+
+#[test]
+fn keyrings_round_trip_through_the_server_and_must_continue() {
+    let first = Keyring::first(ProfileKey::generate());
+    assert_eq!(first.seal(), None);
+    assert_eq!(
+        Keyring::open(first.current().clone(), 0, None).unwrap(),
+        first
+    );
+    let second = first.rotate();
+    let third = second.rotate();
+    let sealed = third.seal().unwrap();
+    let opened = Keyring::open(third.current().clone(), 2, Some(&sealed)).unwrap();
+    assert_eq!(opened, third);
+    assert_eq!(opened.root(), first.current());
+    // Wrong key, wrong epoch, missing history: all refused.
+    assert_eq!(
+        Keyring::open(ProfileKey::generate(), 2, Some(&sealed)),
+        Err(VaultError::Decrypt)
+    );
+    assert!(Keyring::open(third.current().clone(), 3, Some(&sealed)).is_err());
+    assert!(Keyring::open(third.current().clone(), 2, None).is_err());
+    // A computer at epoch 1 accepts epoch 2 only if it carries the key it already has.
+    assert!(second.is_continued_by(&third));
+    assert!(first.is_continued_by(&third));
+    let forged = Keyring::first(ProfileKey::generate()).rotate().rotate();
+    assert!(!second.is_continued_by(&forged));
+    assert!(!third.is_continued_by(&second));
+}
+
+#[test]
+fn approval_codes_prove_both_sides() {
+    let device = DeviceKey::generate();
+    let public = device.public();
+    let code = approval::new_code();
+    assert_eq!(code.len(), 9);
+    assert_eq!(&code[4..5], "-");
+    // Typing is forgiving.
+    let sloppy = code.to_lowercase().replace('-', " ");
+    assert_eq!(
+        approval::normalize_code(&sloppy).unwrap(),
+        code.replace('-', "")
+    );
+    assert!(approval::normalize_code("ABC").is_err());
+    assert!(approval::normalize_code("ABCD-EFG!").is_err());
+
+    let new_side = approval::ApprovalKey::derive(&code, &public).unwrap();
+    let tag = new_side.device_tag(&public);
+
+    // The approving computer, with the code typed in, accepts that public key and no other.
+    let approver = approval::ApprovalKey::derive(&sloppy, &public).unwrap();
+    assert!(approver.check_device_tag(&public, &tag));
+    let other = DeviceKey::generate().public();
+    assert!(!approver.check_device_tag(&other, &tag));
+    let wrong = approval::ApprovalKey::derive("0000-0000", &public).unwrap();
+    assert!(!wrong.check_device_tag(&public, &tag));
+
+    // And the new computer accepts the wrapped key only with the approver's tag.
+    let profile = ProfileKey::generate();
+    let wrapped = wrap_profile_key(&profile, &public).unwrap();
+    let stored = approver.tag_wrapped(&public, &wrapped);
+    let checked = new_side.check_wrapped(&public, &stored).unwrap();
+    assert_eq!(device.unwrap_profile_key(checked).unwrap(), profile);
+    // A key the server made itself, with no tag or a made-up one, is refused.
+    let fake = wrap_profile_key(&ProfileKey::generate(), &public).unwrap();
+    assert_eq!(
+        new_side.check_wrapped(&public, &fake),
+        Err(VaultError::Unapproved)
+    );
+    assert_eq!(
+        new_side.check_wrapped(&public, &wrong.tag_wrapped(&public, &fake)),
+        Err(VaultError::Unapproved)
+    );
+    // Swapping in another wrapped key under the real tag fails too.
+    let (_, real_tag) = approval::split_tagged(&stored);
+    assert_eq!(
+        new_side.check_wrapped(&public, &format!("{fake}.{}", real_tag.unwrap())),
+        Err(VaultError::Unapproved)
+    );
+}

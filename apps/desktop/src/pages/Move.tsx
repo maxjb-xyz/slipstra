@@ -16,6 +16,7 @@ import { sentence } from "../text";
 import type { MoveOverview } from "../types";
 import { AppIcon, Card, Icon, Logo, OsLogo, Status, useAgentChange } from "../ui";
 import { FinishUp } from "./Brief";
+import { ApprovalCodeInput, isApprovalCode } from "./Devices";
 
 type Step = MoveOverview["steps"][number];
 
@@ -344,13 +345,14 @@ function MoveHero({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [code, setCode] = useState("");
   const pending = shared.devices.find((d) => d.status === "pending");
 
   async function run(cmd: string, deviceId: string) {
     setBusy(true);
     setError(null);
     try {
-      await invoke(cmd, { deviceId });
+      await invoke(cmd, cmd === "approve_device" ? { deviceId, code } : { deviceId });
       shared.reload();
     } catch (e) {
       setError(String(e));
@@ -373,10 +375,12 @@ function MoveHero({
             <OsLogo os={pending.os} size={20} /> {pending.name} is ready for your setup
           </h1>
           <p className="muted">
-            Make sure it shows <span className="mono-inline">{pending.fingerprint}</span>, then send
-            it everything: {total} items. It asks once more on that screen before anything changes
-            there.
+            Type the code it shows, then send it everything: {total} items. It asks once more on
+            that screen before anything changes there.
           </p>
+          <div className="row" style={{ justifyContent: "center" }}>
+            <ApprovalCodeInput name={pending.name} value={code} onChange={setCode} large />
+          </div>
           <div className="row" style={{ justifyContent: "center" }}>
             <button
               type="button"
@@ -389,7 +393,7 @@ function MoveHero({
             <button
               type="button"
               className="btn-primary btn-hero"
-              disabled={busy}
+              disabled={busy || !isApprovalCode(code)}
               onClick={() => run("approve_device", pending.id)}
             >
               <Icon icon={Check} size={16} />
@@ -440,12 +444,12 @@ export function MoveGuide({ shared, go }: { shared: Shared; go: (p: Page) => voi
     {
       icon: LogIn,
       title: `Sign in as ${email}`,
-      text: "The new computer shows a 6-digit security code.",
+      text: "The new computer shows an 8-character approval code.",
     },
     {
       icon: MonitorCheck,
       title: "Approve it here",
-      text: "It shows up at the top of this page. Check the code matches, then approve.",
+      text: "It shows up at the top of this page. Type its code, then approve.",
     },
     {
       icon: MousePointerClick,

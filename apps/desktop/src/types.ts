@@ -86,6 +86,18 @@ export interface AccountState {
   status: "pending" | "approved" | "revoked";
   fingerprint: string;
   hasVault: boolean;
+  /** The profile key's epoch: it goes up each time a computer is removed. */
+  vaultEpoch: number;
+  /** While pending: the code the person types on a computer already in use to approve this one. */
+  approvalCode?: string | null;
+}
+
+/** What removing a computer did (crates/account Revoked). */
+export interface Revoked {
+  /** The new recovery code, when the profile key changed: the old one no longer works. */
+  recoveryCode: string | null;
+  /** Computers that couldn't be given the new key and need approving again. */
+  needsApproval: string[];
 }
 
 export interface DeviceSummary {

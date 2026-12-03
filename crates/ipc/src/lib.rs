@@ -54,8 +54,10 @@ pub enum Request {
     Account,
     /// Computers on the account.
     Devices,
+    /// Approve a waiting computer with the approval code it shows.
     ApproveDevice {
         device_id: String,
+        code: String,
     },
     RevokeDevice {
         device_id: String,
@@ -195,6 +197,10 @@ pub enum Response {
     },
     Devices {
         devices: serde_json::Value,
+    },
+    /// `slipstra_account::Revoked`: a new recovery code when the profile key changed.
+    Revoked {
+        result: serde_json::Value,
     },
     Sync {
         status: serde_json::Value,

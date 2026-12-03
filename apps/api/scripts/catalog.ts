@@ -1,14 +1,14 @@
 /**
  * Build the app catalog on this computer, against the real package indexes.
  *
- *   pnpm --filter @slipstra/api catalog keygen     once: make the signing key
+ *   pnpm --filter @slipstra/api catalog keygen     once: make the signing keys
  *   pnpm --filter @slipstra/api catalog publish    build, sign and upload it to R2
  *   pnpm --filter @slipstra/api catalog generate   build it into .catalog/ only, to look at
  *
  * `publish` is how the catalog gets out until the Worker's cron can run (it needs the
  * Workers Paid plan). It downloads every index fresh, keeps the app ids of the catalog
- * already in R2, signs with the key from `keygen`, checks the signature against
- * catalog/signing-key.pub, and uploads with wrangler, which needs `wrangler login` once.
+ * already in R2, signs with the keys from `keygen`, checks the signatures against
+ * catalog/signing-key.pub and catalog/signing-key-mldsa65.pub, and uploads with wrangler, which needs `wrangler login` once.
  * Nothing is uploaded if any step fails, so the catalog already published stays.
  *
  * `generate` caches every download in `--dir` (delete the folder for fresh copies) and
@@ -24,10 +24,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HIGH } from "../src/catalog/match";
 import { CATALOG_KEY, type CatalogEnv, openEnvelope, run } from "../src/catalog/publish";
-import { keygen, verify } from "../src/catalog/sign";
+import { keygen, keygenPq, verify, verifyPq } from "../src/catalog/sign";
 
 const API_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC_KEY_FILE = resolve(API_DIR, "../../catalog/signing-key.pub");
+const PQ_PUBLIC_KEY_FILE = resolve(API_DIR, "../../catalog/signing-key-mldsa65.pub");
 
 const args = process.argv.slice(2);
 const flag = (name: string, fallback: string) => {
@@ -38,6 +39,8 @@ const has = (name: string) => args.includes(`--${name}`);
 
 /** Where `keygen` keeps the private key: outside the repository, readable only by you. */
 const keyFile = () => flag("key", join(homedir(), ".slipstra", "catalog-signing-key.jwk"));
+const pqKeyFile = () =>
+  flag("pq-key", join(homedir(), ".slipstra", "catalog-signing-key-mldsa65.seed"));
 
 function fail(message: string): never {
   console.error(`\n${message}`);
@@ -158,6 +161,15 @@ async function publishCommand() {
     fail(`No signing key at ${keyFile()}. Run: pnpm --filter @slipstra/api catalog keygen`);
   const publicKey = readFileSync(PUBLIC_KEY_FILE, "utf8").trim();
   if (publicKey === "none") fail(`${PUBLIC_KEY_FILE} has no key yet. Run keygen first.`);
+  // Once the ML-DSA public key is committed, agents built with it need that signature too.
+  const pqPublicKey = readFileSync(PQ_PUBLIC_KEY_FILE, "utf8").trim();
+  const pqSeed =
+    process.env.CATALOG_SIGNING_KEY_MLDSA ??
+    (existsSync(pqKeyFile()) ? readFileSync(pqKeyFile(), "utf8").trim() : undefined);
+  if (pqPublicKey !== "none" && !pqSeed)
+    fail(
+      `No ML-DSA signing key at ${pqKeyFile()}. Run: pnpm --filter @slipstra/api catalog keygen`,
+    );
 
   // The catalog already published, so every app keeps its id.
   const r2 = join(dir, "r2");
@@ -186,6 +198,7 @@ async function publishCommand() {
   const env: CatalogEnv = {
     BLOBS: bucketStore,
     CATALOG_SIGNING_KEY: privateJwk,
+    CATALOG_SIGNING_KEY_MLDSA: pqSeed,
     CATALOG_WINGET_LOOKUPS: flag("lookups", "5000"),
   };
   const result = await run(env, cachedFetch(join(dir, "http"), true));
@@ -197,6 +210,14 @@ async function publishCommand() {
   if (!opened || !(await verify(publicKey, opened.body, opened.signature))) {
     fail(
       "The signature doesn't match catalog/signing-key.pub: agents would refuse it. Not uploaded.",
+    );
+  }
+  if (
+    pqPublicKey !== "none" &&
+    !(opened.pqSignature && verifyPq(pqPublicKey, opened.body, opened.pqSignature))
+  ) {
+    fail(
+      "The ML-DSA signature doesn't match catalog/signing-key-mldsa65.pub: agents would refuse it. Not uploaded.",
     );
   }
   console.log("Uploading…");
@@ -215,24 +236,46 @@ async function publishCommand() {
   console.log(`\nPublished ${result.report?.apps} apps. Agents pick it up within six hours.`);
 }
 
+/** Write a private key readable only by this user. */
+function writePrivate(file: string, text: string) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text, { mode: 0o600 });
+  chmodSync(file, 0o600);
+}
+
+/** Makes whichever of the two keys doesn't exist yet (both with --force). */
 async function keygenCommand() {
+  const force = has("force");
   const file = keyFile();
-  if (existsSync(file) && !has("force")) {
+  const pqFile = pqKeyFile();
+  const made: string[] = [];
+  if (!existsSync(file) || force) {
+    const { privateJwk, publicKey } = await keygen();
+    writePrivate(file, privateJwk);
+    writeFileSync(PUBLIC_KEY_FILE, `${publicKey}\n`);
+    console.log(`Ed25519 private key: ${file} (keep it; don't commit it)`);
+    made.push("catalog/signing-key.pub");
+  }
+  if (!existsSync(pqFile) || force) {
+    const { seed, publicKey } = keygenPq();
+    writePrivate(pqFile, seed);
+    writeFileSync(PQ_PUBLIC_KEY_FILE, `${publicKey}\n`);
+    console.log(`ML-DSA-65 private key: ${pqFile} (keep it; don't commit it)`);
+    made.push("catalog/signing-key-mldsa65.pub");
+  }
+  if (!made.length) {
     fail(
-      `${file} already exists. A new key means a new release before agents trust it; use --force if you mean it.`,
+      `${file} and ${pqFile} already exist. A new key means a new release before agents trust it; use --force if you mean it.`,
     );
   }
-  const { privateJwk, publicKey } = await keygen();
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, privateJwk, { mode: 0o600 });
-  chmodSync(file, 0o600);
-  writeFileSync(PUBLIC_KEY_FILE, `${publicKey}\n`);
-  console.log(`Private key: ${file} (keep it; don't commit it)`);
-  console.log(`Public key written to catalog/signing-key.pub: commit it.`);
-  console.log("Agents trust the catalog from the first release built with that public key.");
+  console.log(`Public keys written to ${made.join(" and ")}: commit them.`);
+  console.log("Agents trust the catalog from the first release built with those public keys.");
+  console.log("For the Worker's cron later:");
   console.log(
-    "For the Worker's cron later: pnpm --filter @slipstra/api exec wrangler secret put CATALOG_SIGNING_KEY < " +
-      file,
+    `  pnpm --filter @slipstra/api exec wrangler secret put CATALOG_SIGNING_KEY < ${file}`,
+  );
+  console.log(
+    `  pnpm --filter @slipstra/api exec wrangler secret put CATALOG_SIGNING_KEY_MLDSA < ${pqFile}`,
   );
 }
 
