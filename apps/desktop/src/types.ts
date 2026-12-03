@@ -194,6 +194,16 @@ export interface MoveOverview {
     description: string;
     skip?: string;
     canChoose: boolean;
+    /** A generated catalog match that waits for the person to say it's the right app. */
+    check?: {
+      app: string;
+      name: string;
+      manager: string;
+      managerLabel: string;
+      package: string;
+      confidence?: number;
+      homepage?: string;
+    };
   }[];
   choices: { id: string; name: string }[];
 }

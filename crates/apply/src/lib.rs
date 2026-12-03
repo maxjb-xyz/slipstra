@@ -95,6 +95,11 @@ impl Engine {
         &self.timeline
     }
 
+    /// Swap in new appliers, e.g. after the app catalog changed.
+    pub fn set_appliers(&mut self, appliers: Vec<Box<dyn Applier>>) {
+        self.appliers = appliers;
+    }
+
     fn applier_for(&self, item: &Item) -> Option<&dyn Applier> {
         self.appliers
             .iter()
@@ -460,21 +465,29 @@ pub fn chunk_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("blobs").join("file")
 }
 
-/// The engine for this computer: built-in appliers running real commands, the built-in
-/// catalog, and the Timeline in `data_dir`.
+/// The engine for this computer: built-in appliers running real commands, the catalog in
+/// use (built in, plus the generated one when there's a verified copy), and the Timeline in
+/// `data_dir`.
 pub fn open_local(data_dir: &std::path::Path) -> Result<(Engine, DeviceContext)> {
     let os = slipstra_core::Os::current();
     let ctx = DeviceContext {
         device_id: paths::device_id(data_dir)?,
         os,
     };
-    let appliers = appliers::builtin(
+    Ok((
+        Engine::new(local_appliers(os, data_dir), Timeline::open(data_dir)?),
+        ctx,
+    ))
+}
+
+/// The appliers for this computer with the catalog in use now.
+pub fn local_appliers(os: slipstra_core::Os, data_dir: &std::path::Path) -> Vec<Box<dyn Applier>> {
+    appliers::builtin(
         os,
         std::sync::Arc::new(shell::System),
-        slipstra_catalog::builtin(),
-        chunk_dir(data_dir),
-    );
-    Ok((Engine::new(appliers, Timeline::open(data_dir)?), ctx))
+        slipstra_catalog::current(),
+        data_dir,
+    )
 }
 
 #[cfg(test)]

@@ -151,6 +151,20 @@ impl Manager {
         }
     }
 
+    /// The catalog's key for this manager's packages.
+    pub fn key(self) -> &'static str {
+        match self {
+            Manager::Winget => "winget",
+            Manager::BrewCask => "brew_cask",
+            Manager::Brew => "brew",
+            Manager::Flatpak => "flatpak",
+            Manager::Apt => "apt",
+            Manager::Snap => "snap",
+            Manager::Pacman => "pacman",
+            Manager::Aur => "aur",
+        }
+    }
+
     fn helper_name(self) -> Option<&'static str> {
         match self {
             Manager::Apt => Some("apt"),
@@ -178,6 +192,18 @@ pub struct Packages {
     home: Option<std::path::PathBuf>,
     /// Whether Flatpak and the user's Flathub are ready, checked once per run.
     flatpak_ready: std::sync::Mutex<bool>,
+    /// The data folder, which holds the matches the person checked
+    /// (see [`slipstra_catalog::remote::confirmed`]).
+    data_dir: Option<std::path::PathBuf>,
+}
+
+/// A generated match that waits for the person to say it's the right app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unchecked {
+    pub app_id: String,
+    pub app_name: String,
+    pub manager: Manager,
+    pub package: String,
 }
 
 impl Packages {
@@ -190,7 +216,39 @@ impl Packages {
             helper: None,
             home: None,
             flatpak_ready: std::sync::Mutex::new(false),
+            data_dir: None,
         }
+    }
+
+    /// Read the matches the person checked from `data_dir`.
+    pub fn with_data_dir(mut self, data_dir: Option<std::path::PathBuf>) -> Self {
+        self.data_dir = data_dir;
+        self
+    }
+
+    /// Whether `pkg` may be installed for `app` without asking: hand-written and confident
+    /// generated matches may; others only once the person has checked them.
+    fn trusted(&self, app: &CatalogApp, m: Manager, pkg: &str) -> bool {
+        app.confident(m.key())
+            || self
+                .data_dir
+                .as_deref()
+                .is_some_and(|d| slipstra_catalog::remote::is_confirmed(d, &app.id, m.key(), pkg))
+    }
+
+    /// The match this item waits on, when the only package for it here is an unchecked one.
+    pub fn unchecked(&self, item: &Item) -> Option<Unchecked> {
+        let app = self.app(item)?;
+        if self.package(app).is_some() {
+            return None;
+        }
+        let (manager, package) = self.package_any(app)?;
+        Some(Unchecked {
+            app_id: app.id.clone(),
+            app_name: app.name.clone(),
+            manager,
+            package,
+        })
     }
 
     pub fn with_home(mut self, home: Option<std::path::PathBuf>) -> Self {
@@ -207,18 +265,32 @@ impl Packages {
         self.catalog.get(item.id.strip_prefix("app:")?)
     }
 
-    /// The package manager and package id for one catalog app on this OS.
+    /// The package manager and package id for one catalog app on this OS, leaving out
+    /// generated matches the person hasn't checked.
     fn package(&self, app: &CatalogApp) -> Option<(Manager, String)> {
+        self.package_where(app, &|m, pkg| self.trusted(app, m, pkg))
+    }
+
+    /// Like [`Self::package`], unchecked matches included.
+    fn package_any(&self, app: &CatalogApp) -> Option<(Manager, String)> {
+        self.package_where(app, &|_, _| true)
+    }
+
+    fn package_where(
+        &self,
+        app: &CatalogApp,
+        ok: &dyn Fn(Manager, &str) -> bool,
+    ) -> Option<(Manager, String)> {
+        let pick =
+            |m: Manager, id: &Option<String>| id.clone().filter(|id| ok(m, id)).map(|id| (m, id));
         let p = &app.packages;
         match self.os {
-            Os::Windows => p.winget.clone().map(|id| (Manager::Winget, id)),
-            Os::Macos => p
-                .brew_cask
-                .clone()
-                .map(|id| (Manager::BrewCask, id))
-                .or_else(|| p.brew.clone().map(|id| (Manager::Brew, id))),
+            Os::Windows => pick(Manager::Winget, &p.winget),
+            Os::Macos => {
+                pick(Manager::BrewCask, &p.brew_cask).or_else(|| pick(Manager::Brew, &p.brew))
+            }
             Os::Linux => {
-                let flatpak = p.flatpak.clone().map(|id| (Manager::Flatpak, id));
+                let flatpak = pick(Manager::Flatpak, &p.flatpak);
                 let has = |m: Manager| self.shell.has(m.program());
                 let system = [
                     (Manager::Apt, &p.apt),
@@ -227,12 +299,8 @@ impl Packages {
                 ]
                 .into_iter()
                 .filter(|_| self.helper.is_some())
-                .find_map(|(m, id)| id.clone().filter(|_| has(m)).map(|id| (m, id)));
-                let aur = p
-                    .aur
-                    .clone()
-                    .filter(|_| self.aur_program().is_some())
-                    .map(|id| (Manager::Aur, id));
+                .find_map(|(m, id)| pick(m, id).filter(|_| has(m)));
+                let aur = pick(Manager::Aur, &p.aur).filter(|_| self.aur_program().is_some());
                 // Flatpak needs no password, so it's first when it's here or can be set up.
                 match flatpak {
                     Some(f) if has(Manager::Flatpak) || self.can_set_up_flatpak() => Some(f),
@@ -258,6 +326,13 @@ impl Packages {
             .filter(|a| self.package(a).is_some())
         {
             return Ok(alt);
+        }
+        if let Some((m, pkg)) = self.package_any(app) {
+            return Err(format!(
+                "Slipstra isn't sure {pkg} ({}) is {}. Check the match to install it",
+                m.label(),
+                app.name
+            ));
         }
         let p = &app.packages;
         if self.os == Os::Linux && p.aur.is_some() && p.flatpak.is_none() && p.apt.is_none() {
@@ -493,9 +568,13 @@ impl Packages {
         let app = self.target(item).map_err(failed)?;
         let exe = helper.display().to_string();
         let action = if install { "install" } else { "remove" };
-        self.shell
-            .run_ok("pkexec", &[&exe, "helper", action, manager, &app.id])
-            .map(drop)
+        let mut args = vec![exe.as_str(), "helper", action, manager, app.id.as_str()];
+        // The helper finds generated apps in the signed copy in the data folder.
+        let dir = self.data_dir.as_ref().map(|d| d.display().to_string());
+        if let Some(dir) = dir.as_deref().filter(|_| app.generated) {
+            args.extend(["--data-dir", dir]);
+        }
+        self.shell.run_ok("pkexec", &args).map(drop)
     }
 }
 

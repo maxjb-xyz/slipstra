@@ -530,6 +530,22 @@
       skip: "open Chrome once on this computer first",
       canChoose: false,
     },
+    {
+      itemId: "app:lens",
+      action: "add",
+      description: "install Lens",
+      skip: "Slipstra isn't sure lens (Homebrew) is Lens. Check the match to install it",
+      canChoose: false,
+      check: {
+        app: "lens",
+        name: "Lens",
+        manager: "brew_cask",
+        managerLabel: "Homebrew",
+        package: "lens",
+        confidence: 70,
+        homepage: "https://k8slens.dev/",
+      },
+    },
   ];
   const move =
     scene === "review"
@@ -579,6 +595,7 @@
     clipboard: () => clipboard,
     conflicts: () => [],
     move_overview: () => move,
+    confirm_match: () => null,
     app_icons: () => ({}),
     update_status: () => ({ current: "0.1.0", state: "upToDate" }),
     check_for_update: () => ({ current: "0.1.0", state: "upToDate" }),
