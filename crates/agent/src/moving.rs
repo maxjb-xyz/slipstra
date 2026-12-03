@@ -259,6 +259,8 @@ async fn run(state: Arc<State>) {
             p.done = done;
             p.total = total;
             p.current = current.to_string();
+            drop(p);
+            s.touch();
         };
         let opts = ApplyOptions {
             keep_going: true,
@@ -286,6 +288,8 @@ async fn run(state: Arc<State>) {
     let mut p = state.moving.lock().unwrap_or_else(|p| p.into_inner());
     p.running = false;
     p.entry_id = entry_id;
+    drop(p);
+    state.touch();
 }
 
 #[cfg(test)]

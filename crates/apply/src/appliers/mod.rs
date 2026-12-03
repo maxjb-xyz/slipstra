@@ -62,7 +62,11 @@ pub fn builtin(
             extension::ChromeExtensions::new(os, shell.clone(), crate::paths::home())
                 .with_helper(helper.clone()),
         ),
-        Box::new(package::Packages::new(os, shell, catalog).with_helper(helper)),
+        Box::new(
+            package::Packages::new(os, shell, catalog)
+                .with_helper(helper)
+                .with_home(crate::paths::home()),
+        ),
     ]
 }
 

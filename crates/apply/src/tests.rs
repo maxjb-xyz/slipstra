@@ -317,6 +317,9 @@ struct FakeShell {
     falls_over: Mutex<bool>,
     /// Commands starting with any of these fail.
     failing: Mutex<Vec<String>>,
+    /// Once a command is run, another command starts answering differently:
+    /// (command run, command, success).
+    then: Mutex<Vec<(String, String, bool)>>,
 }
 
 impl FakeShell {
@@ -332,6 +335,13 @@ impl FakeShell {
     }
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
+    }
+    /// After `trigger` runs, `cmd` answers with `success`.
+    fn answer_after(&self, trigger: &str, cmd: &str, success: bool) {
+        self.then
+            .lock()
+            .unwrap()
+            .push((trigger.into(), cmd.into(), success));
     }
     fn fail_prefix(&self, prefix: &str) {
         self.failing.lock().unwrap().push(prefix.into());
@@ -360,6 +370,17 @@ impl Shell for FakeShell {
     fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
         let cmd = format!("{program} {}", args.join(" "));
         self.calls.lock().unwrap().push(cmd.clone());
+        let due: Vec<(String, bool)> = self
+            .then
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(t, _, _)| *t == cmd)
+            .map(|(_, c, ok)| (c.clone(), *ok))
+            .collect();
+        for (c, ok) in due {
+            self.answer(&c, ok, "");
+        }
         if self
             .failing
             .lock()
@@ -576,6 +597,18 @@ fn undo_uninstalls_only_what_slipstra_installed() {
     let vscode = item("app:vscode", Category::App, json!({}));
     let before = p.capture(&vscode).unwrap();
     assert_eq!(before, json!({ "installed": false }));
+    // An install Flatpak reports done but that isn't there is a failure, not a success.
+    assert!(p
+        .apply(&vscode)
+        .unwrap_err()
+        .to_string()
+        .contains("isn't installed"));
+    shell.answer_after(
+        "flatpak install --user -y --noninteractive flathub com.visualstudio.code",
+        "flatpak info com.visualstudio.code",
+        true,
+    );
+    shell.answer("flatpak info com.visualstudio.code", false, "");
     p.apply(&vscode).unwrap();
     assert!(shell.calls().contains(
         &"flatpak install --user -y --noninteractive flathub com.visualstudio.code".into()
@@ -594,6 +627,42 @@ fn undo_uninstalls_only_what_slipstra_installed() {
     p.apply(&vscode).unwrap();
     p.restore(&vscode, &before).unwrap();
     assert!(shell.calls().iter().all(|c| c.starts_with("flatpak info")));
+}
+
+#[test]
+#[cfg(unix)]
+fn flatpak_apps_are_linked_into_the_app_menu() {
+    use crate::appliers::package::link_flatpak_exports;
+    let home = tempfile::tempdir().unwrap();
+    let exports = home.path().join(".local/share/flatpak/exports/share");
+    let icon = exports.join("icons/hicolor/128x128/apps");
+    std::fs::create_dir_all(exports.join("applications")).unwrap();
+    std::fs::create_dir_all(&icon).unwrap();
+    std::fs::write(
+        exports.join("applications/com.discordapp.Discord.desktop"),
+        "[Desktop Entry]",
+    )
+    .unwrap();
+    std::fs::write(icon.join("com.discordapp.Discord.png"), "png").unwrap();
+    // One the person made themselves is left alone.
+    let apps = home.path().join(".local/share/applications");
+    std::fs::create_dir_all(&apps).unwrap();
+    std::fs::write(apps.join("mine.desktop"), "mine").unwrap();
+
+    link_flatpak_exports(home.path());
+    link_flatpak_exports(home.path());
+    assert_eq!(
+        std::fs::read_to_string(apps.join("com.discordapp.Discord.desktop")).unwrap(),
+        "[Desktop Entry]"
+    );
+    assert!(home
+        .path()
+        .join(".local/share/icons/hicolor/128x128/apps/com.discordapp.Discord.png")
+        .exists());
+    assert_eq!(
+        std::fs::read_to_string(apps.join("mine.desktop")).unwrap(),
+        "mine"
+    );
 }
 
 #[test]

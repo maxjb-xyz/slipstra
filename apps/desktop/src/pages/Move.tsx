@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type Page, type Shared, syncedIds } from "../App";
 import { sentence } from "../text";
 import type { MoveOverview } from "../types";
-import { AppIcon, Card, Icon, Logo, OsLogo, Status } from "../ui";
+import { AppIcon, Card, Icon, Logo, OsLogo, Status, useAgentChange } from "../ui";
 
 type Step = MoveOverview["steps"][number];
 
@@ -592,7 +592,7 @@ function Transfer({
   );
 }
 
-/** The Move's state, polled while it runs. */
+/** The Move's state, refreshed whenever the agent reports a change. */
 export function useMove() {
   const [overview, setOverview] = useState<MoveOverview | null>(null);
   const load = useCallback(() => {
@@ -600,8 +600,9 @@ export function useMove() {
   }, []);
   useEffect(() => {
     load();
-    const id = setInterval(load, overview?.progress.running ? 1000 : 15000);
+    const id = setInterval(load, overview?.progress.running ? 5000 : 30000);
     return () => clearInterval(id);
   }, [load, overview?.progress.running]);
+  useAgentChange(load);
   return { overview, reload: load };
 }

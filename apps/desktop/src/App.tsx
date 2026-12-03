@@ -21,7 +21,7 @@ import { Timeline } from "./pages/Timeline";
 import { Updates } from "./pages/Updates";
 import { Welcome } from "./pages/Welcome";
 import type { AccountState, AppUpdate, DeviceSummary, SyncedItems } from "./types";
-import { AppIconsProvider, Icon, isMac, Logo } from "./ui";
+import { AppIconsProvider, Icon, isMac, Logo, useAgentChange } from "./ui";
 
 export type Page =
   | "Overview"
@@ -103,9 +103,10 @@ function useShared(): Shared {
   useEffect(() => {
     reload();
     reloadUpdates();
-    const id = setInterval(reload, 5000);
+    const id = setInterval(reload, 30000);
     return () => clearInterval(id);
   }, [reload, reloadUpdates]);
+  useAgentChange(reload);
 
   return { account, devices, sync, updates, agentRunning, reload, reloadUpdates };
 }

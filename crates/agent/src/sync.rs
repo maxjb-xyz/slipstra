@@ -330,7 +330,13 @@ pub async fn reconcile(state: &Arc<State>) {
     let on_change = {
         let state = state.clone();
         Arc::new(move |items: Vec<Item>| {
-            tokio::spawn(apply(state.clone(), items, "sync"));
+            let state = state.clone();
+            tokio::spawn(async move {
+                // Tell the app as soon as something arrives, and again once it's applied.
+                state.touch();
+                apply(state.clone(), items, "sync").await;
+                state.touch();
+            });
         })
     };
     let task = tokio::spawn(slipstra_sync::run(
@@ -344,6 +350,16 @@ pub async fn reconcile(state: &Arc<State>) {
         wake.clone(),
         tx,
     ));
+    // Pass sync status changes (connected, pending) on to the app.
+    {
+        let state = state.clone();
+        let mut rx = rx.clone();
+        tokio::spawn(async move {
+            while rx.changed().await.is_ok() {
+                state.touch();
+            }
+        });
+    }
     info!(account = %acct.account_id, "sync started");
     *slot = Some(Runtime {
         account_id: acct.account_id.clone(),

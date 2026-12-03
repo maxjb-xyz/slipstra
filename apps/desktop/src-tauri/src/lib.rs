@@ -56,6 +56,16 @@ async fn ask(req: Request) -> Result<Response, String> {
     }
 }
 
+/// Wait until the agent has something new to show (up to about 25 seconds), and return
+/// its change counter for the next call.
+#[tauri::command]
+async fn wait_for_change(since: u64) -> Result<u64, String> {
+    match ask(Request::WaitForChange { since }).await? {
+        Response::Changed { seq } => Ok(seq),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
 /// The Slipstra API: `SLIPSTRA_API_URL` when the app runs, else the one the build was made
 /// for, else a local `wrangler dev`.
 fn api_url() -> String {
@@ -329,6 +339,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            wait_for_change,
             scan,
             agent_status,
             timeline,

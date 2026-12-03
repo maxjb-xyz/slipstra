@@ -3,7 +3,7 @@ import { ArrowRight, Check, Lock, Mail, MonitorCheck, RotateCcw } from "lucide-r
 import { type FormEvent, useEffect, useState } from "react";
 import { canSync, type Shared } from "../App";
 import type { AccountState } from "../types";
-import { Icon, Logo, TopBar } from "../ui";
+import { Icon, Logo, TopBar, useAgentChange } from "../ui";
 
 /**
  * Sign in, save the recovery code and get approved: shown in place of any page that needs
@@ -191,9 +191,10 @@ function Waiting({ account, onDone }: { account: AccountState; onDone: () => voi
   const [recovering, setRecovering] = useState(false);
 
   useEffect(() => {
-    const id = setInterval(onDone, 4000);
+    const id = setInterval(onDone, 15000);
     return () => clearInterval(id);
   }, [onDone]);
+  useAgentChange(onDone);
 
   async function recover(e: FormEvent) {
     e.preventDefault();

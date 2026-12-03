@@ -3,7 +3,7 @@ import { Check, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Page, Shared } from "../App";
 import type { Conflict, DeviceSummary, SyncItem } from "../types";
-import { Card, Icon, OsLogo, osName, Status, Tag, TopBar, when } from "../ui";
+import { Card, Icon, OsLogo, osName, Status, Tag, TopBar, useAgentChange, when } from "../ui";
 
 /** The computers on the account: approve new ones, see each one, remove one. */
 export function Devices({ shared, go }: { shared: Shared; go: (p: Page) => void }) {
@@ -238,9 +238,10 @@ export function Conflicts() {
       (d) => setNames(new Map(d.map((x) => [x.id, x.thisDevice ? "this computer" : x.name]))),
       () => {},
     );
-    const id = setInterval(load, 5000);
+    const id = setInterval(load, 30000);
     return () => clearInterval(id);
   }, [load]);
+  useAgentChange(load);
 
   async function resolve(id: string, useOther: boolean) {
     setBusy(id);
