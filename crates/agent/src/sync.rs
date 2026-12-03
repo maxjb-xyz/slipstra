@@ -16,6 +16,8 @@ use crate::State;
 
 pub struct Runtime {
     account_id: String,
+    /// The profile key's epoch the sync runs with; a new one restarts it.
+    vault_epoch: u32,
     task: JoinHandle<()>,
     pub replica: Arc<Mutex<Replica>>,
     pub wake: Arc<Notify>,
@@ -311,9 +313,13 @@ pub async fn reconcile(state: &Arc<State>) {
     };
     if slot
         .as_ref()
-        .is_some_and(|r| r.account_id == acct.account_id)
+        .is_some_and(|r| r.account_id == acct.account_id && r.vault_epoch == acct.vault_epoch)
     {
         return;
+    }
+    // Stop the old run first, so only one connection pushes at a time.
+    if slot.take().is_some() {
+        info!("sync restarting with a new profile key");
     }
     let (vault, token) = match (state.account.vault(), state.account.token()) {
         (Ok(Some(v)), Ok(Some(t))) => (v, t),
@@ -365,6 +371,7 @@ pub async fn reconcile(state: &Arc<State>) {
     info!(account = %acct.account_id, "sync started");
     *slot = Some(Runtime {
         account_id: acct.account_id.clone(),
+        vault_epoch: acct.vault_epoch,
         task,
         replica,
         wake,

@@ -22,6 +22,7 @@
           status: "approved",
           fingerprint: "149 340",
           hasVault: true,
+          vaultEpoch: 0,
         };
 
   const devices = [
@@ -678,6 +679,11 @@
     app_updates: () => updates,
     clipboard: () => clipboard,
     conflicts: () => [],
+    approve_device: () => null,
+    revoke_device: () => ({
+      recoveryCode: "QX7RM-2KD9P-HT4WB-6CNZE-8JVAS-3LYFG",
+      needsApproval: [],
+    }),
     move_overview: () => move,
     move_brief: () => brief,
     confirm_match: () => null,

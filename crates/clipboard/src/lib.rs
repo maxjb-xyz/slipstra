@@ -12,7 +12,8 @@
 //! - Windows: the `ExcludeClipboardContentFromMonitorProcessing` format, or
 //!   `CanIncludeInClipboardHistory` set to 0.
 //!
-//! Linux has no portable hint that the watcher can read yet, which the app says.
+//! - Linux: the `x-kde-passwordManagerHint` type (KeePassXC and KDE's tools set it), on
+//!   Wayland compositors with the data-control protocol and on X11.
 //!
 //! Sync is off until the person turns it on: the synced item `setting:clipboard-sync`
 //! with `{ "enabled": true }`.

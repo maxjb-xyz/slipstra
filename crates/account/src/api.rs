@@ -27,12 +27,46 @@ pub struct RemoteDevice {
     pub approved_at: Option<u64>,
     #[serde(default)]
     pub wrapped_key: Option<String>,
+    /// Published by a waiting computer: see `slipstra_vault::approval`.
+    #[serde(default)]
+    pub approval_tag: Option<String>,
+    /// Approved, but hasn't picked up its wrapped key yet.
+    #[serde(default)]
+    pub key_pending: bool,
+    /// Its app understands key epochs (`slipstra_vault::keyring`).
+    #[serde(default)]
+    pub key_epochs: bool,
+    /// The account's key epoch (only on `/v1/devices/me`).
+    #[serde(default)]
+    pub vault_epoch: u32,
+    /// The account's sealed keyring (only on `/v1/devices/me`, from epoch 1).
+    #[serde(default)]
+    pub keyring: Option<String>,
+}
+
+/// A new profile key, sent along when an approved computer is removed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Rotation {
+    pub from_epoch: u32,
+    pub epoch: u32,
+    pub keyring: String,
+    pub verifier: String,
+    pub wraps: Vec<RotationWrap>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RotationWrap {
+    pub device_id: String,
+    pub wrapped_key: String,
 }
 
 /// The generated app catalog as the API served it, not yet verified.
 #[derive(Debug, Clone)]
 pub struct AppCatalog {
     pub bytes: Vec<u8>,
+    /// The Ed25519 signature, then a space and the ML-DSA-65 one when the API sent one.
     pub signature: String,
     pub etag: Option<String>,
 }
@@ -111,11 +145,12 @@ impl Api {
         name: &str,
         os: &str,
         public_key: &str,
+        approval_tag: &str,
     ) -> Result<VerifyResponse> {
         let body = json!({
             "email": email,
             "code": code,
-            "device": { "name": name, "os": os, "publicKey": public_key },
+            "device": { "name": name, "os": os, "publicKey": public_key, "approvalTag": approval_tag },
         });
         self.send(
             self.http
@@ -126,8 +161,13 @@ impl Api {
     }
 
     pub async fn me(&self, token: &str) -> Result<RemoteDevice> {
-        self.send(self.http.get(self.url("/v1/devices/me")).bearer_auth(token))
-            .await
+        // `epochs=1`: this app understands key epochs, so it can be handed a new profile key.
+        self.send(
+            self.http
+                .get(self.url("/v1/devices/me?epochs=1"))
+                .bearer_auth(token),
+        )
+        .await
     }
 
     pub async fn set_verifier(&self, token: &str, verifier: &str) -> Result<()> {
@@ -154,26 +194,33 @@ impl Api {
         Ok(())
     }
 
-    /// Replace this computer's public key with its hybrid one (same X25519 half).
-    pub async fn set_public_key(&self, token: &str, public_key: &str) -> Result<()> {
+    /// Register this computer's hybrid public key (same X25519 half as before) and, while it
+    /// waits for approval, its approval tag.
+    pub async fn set_public_key(
+        &self,
+        token: &str,
+        public_key: &str,
+        approval_tag: Option<&str>,
+    ) -> Result<()> {
         let _: serde_json::Value = self
             .send(
                 self.http
                     .put(self.url("/v1/devices/me/public-key"))
                     .bearer_auth(token)
-                    .json(&json!({ "publicKey": public_key })),
+                    .json(&json!({ "publicKey": public_key, "approvalTag": approval_tag })),
             )
             .await?;
         Ok(())
     }
 
     /// Tell the server this computer has its profile key, so it deletes the wrapped copy.
-    pub async fn key_received(&self, token: &str) -> Result<()> {
+    pub async fn key_received(&self, token: &str, epoch: u32) -> Result<()> {
         let _: serde_json::Value = self
             .send(
                 self.http
                     .post(self.url("/v1/devices/me/key-received"))
-                    .bearer_auth(token),
+                    .bearer_auth(token)
+                    .json(&json!({ "epoch": epoch })),
             )
             .await?;
         Ok(())
@@ -202,12 +249,14 @@ impl Api {
         Ok(())
     }
 
-    pub async fn revoke(&self, token: &str, id: &str) -> Result<()> {
+    /// Remove a computer; with `rotation`, change the profile key in the same step.
+    pub async fn revoke(&self, token: &str, id: &str, rotation: Option<&Rotation>) -> Result<()> {
         let _: serde_json::Value = self
             .send(
                 self.http
                     .post(self.url(&format!("/v1/devices/{id}/revoke")))
-                    .bearer_auth(token),
+                    .bearer_auth(token)
+                    .json(&json!({ "rotation": rotation })),
             )
             .await?;
         Ok(())
@@ -256,6 +305,11 @@ impl Api {
         };
         let signature = header("x-slipstra-signature")
             .ok_or_else(|| AccountError::Server("the catalog came without a signature".into()))?;
+        // The post-quantum half, in the form `slipstra_catalog::remote::verify` reads.
+        let signature = match header("x-slipstra-signature-mldsa65") {
+            Some(pq) => format!("{} {}", signature.trim(), pq.trim()),
+            None => signature,
+        };
         let etag = header("etag");
         let bytes = res
             .bytes()

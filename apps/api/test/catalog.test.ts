@@ -21,7 +21,7 @@ import {
   type RunResult,
   run,
 } from "../src/catalog/publish";
-import { keygen, sign, verify } from "../src/catalog/sign";
+import { keygen, keygenPq, sign, signPq, verify, verifyPq } from "../src/catalog/sign";
 import {
   type Fetch,
   parseAur,
@@ -483,6 +483,23 @@ describe("publishing", () => {
     expect(new TextDecoder().decode(opened?.body)).toBe('{"format":1}');
     expect(openEnvelope(new TextEncoder().encode('{"format":1}'))).toBeNull();
     expect(openEnvelope(new TextEncoder().encode("not base64!\n{}"))).toBeNull();
+    expect(opened?.pqSignature).toBeUndefined();
+    const both = openEnvelope(envelope("c2ln", body, "cHE="));
+    expect(both?.signature).toBe("c2ln");
+    expect(both?.pqSignature).toBe("cHE=");
+    expect(new TextDecoder().decode(both?.body)).toBe('{"format":1}');
+    expect(openEnvelope(new TextEncoder().encode("c2ln cHE= more\n{}"))).toBeNull();
+  });
+
+  it("signs with ML-DSA-65 too, and a changed byte or key fails the check", () => {
+    const { seed, publicKey } = keygenPq();
+    const data = new TextEncoder().encode('{"format":1}');
+    const sig = signPq(seed, data);
+    expect(atob(sig).length).toBe(3309);
+    expect(verifyPq(publicKey, data, sig)).toBe(true);
+    expect(verifyPq(publicKey, new TextEncoder().encode('{"format":2}'), sig)).toBe(false);
+    expect(verifyPq(keygenPq().publicKey, data, sig)).toBe(false);
+    expect(verifyPq(publicKey, data, "bm9wZQ==")).toBe(false);
   });
 
   it("signs, and a changed byte fails the check", async () => {
@@ -548,9 +565,10 @@ describe("publishing", () => {
 
   it("publishes when the catalog is big enough, with a signature over the stored bytes", async () => {
     const { privateJwk, publicKey } = await keygen();
+    const pq = keygenPq();
     const { store, bucket } = memoryBucket();
     const result = await run(
-      { BLOBS: bucket, CATALOG_SIGNING_KEY: privateJwk },
+      { BLOBS: bucket, CATALOG_SIGNING_KEY: privateJwk, CATALOG_SIGNING_KEY_MLDSA: pq.seed },
       fakeFetch(),
       new Date(0),
       { minCounts: NO_MIN, minApps: 5 },
@@ -564,6 +582,9 @@ describe("publishing", () => {
     expect(opened).not.toBeNull();
     if (!opened) return;
     expect(await verify(publicKey, opened.body, opened.signature)).toBe(true);
+    expect(opened.pqSignature && verifyPq(pq.publicKey, opened.body, opened.pqSignature)).toBe(
+      true,
+    );
     const catalog = JSON.parse(new TextDecoder().decode(opened.body)) as Catalog;
     expect(catalog.format).toBe(1);
     expect(byPackage(catalog.apps, "winget", "Zoom.Zoom")?.packages.brew_cask).toBe("zoom");

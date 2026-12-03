@@ -519,8 +519,19 @@ async fn handle_inner(req: Request, state: Arc<State>) -> Response {
             },
             Err(e) => error(e),
         },
-        Request::ApproveDevice { device_id } => ok(state.account.approve(&device_id).await),
-        Request::RevokeDevice { device_id } => ok(state.account.revoke(&device_id).await),
+        Request::ApproveDevice { device_id, code } => {
+            ok(state.account.approve(&device_id, &code).await)
+        }
+        Request::RevokeDevice { device_id } => match state.account.revoke(&device_id).await {
+            Ok(r) => {
+                // The profile key may have changed: restart sync with the new one.
+                sync::reconcile(&state).await;
+                Response::Revoked {
+                    result: to_value(&r),
+                }
+            }
+            Err(e) => error(e),
+        },
         Request::Recover { code } => match state.account.recover(&code).await {
             Ok(s) => Response::Account {
                 state: to_value(&s),

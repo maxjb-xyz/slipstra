@@ -1109,6 +1109,35 @@ table.t.timeline {
   min-width: 0;
   font-size: 13px;
 }
+.approval-input {
+  width: 128px;
+  height: 32px;
+  padding: 0 10px;
+  font-family: var(--sl-mono);
+  font-size: 14px;
+  letter-spacing: 2px;
+  text-align: center;
+  text-transform: uppercase;
+}
+.approval-input.large {
+  width: 220px;
+  height: 44px;
+  font-size: 22px;
+  letter-spacing: 4px;
+}
+.recovery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  background: rgba(240, 165, 49, 0.1);
+  border-radius: var(--sl-radius-panel);
+  font-size: 13px;
+}
+.recovery-card p {
+  margin: 0;
+}
 .setting-row {
   display: flex;
   align-items: center;

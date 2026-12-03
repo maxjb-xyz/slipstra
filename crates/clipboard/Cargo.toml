@@ -29,3 +29,6 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
+# Only to list the clipboard's types, for the password-manager hint (arboard can't).
+wl-clipboard-rs = "0.9"
+x11rb = "0.13"

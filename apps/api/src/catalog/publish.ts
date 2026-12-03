@@ -10,20 +10,23 @@
 import overridesJson from "../../../../catalog/match-overrides.json";
 import { type Catalog, generate, type Report, sane } from "./generate";
 import { dropWingetCopies, node, type Overrides } from "./match";
-import { sign } from "./sign";
+import { sign, signPq } from "./sign";
 import { type Fetch, readAll, type Source } from "./sources";
 import { type HomepageCache, refreshHomepages, withHomepages } from "./winget";
 
 /**
- * The published catalog: one object holding the signature (base64) on its first line and the
+ * The published catalog: one object holding the signatures (base64) on its first line and the
  * catalog's JSON after it, so the two can never be out of step, whether the cron or
- * `pnpm --filter @slipstra/api catalog publish` on a computer wrote it.
+ * `pnpm --filter @slipstra/api catalog publish` on a computer wrote it. The first line is the
+ * Ed25519 signature, then a space and the ML-DSA-65 one when there is one.
  */
 export const CATALOG_KEY = "catalog/apps-v1.signed";
 
 /** The signature line, then the catalog's bytes. */
-export function envelope(signature: string, body: Uint8Array): Uint8Array {
-  const head = new TextEncoder().encode(`${signature}\n`);
+export function envelope(signature: string, body: Uint8Array, pqSignature?: string): Uint8Array {
+  const head = new TextEncoder().encode(
+    pqSignature ? `${signature} ${pqSignature}\n` : `${signature}\n`,
+  );
   const out = new Uint8Array(head.length + body.length);
   out.set(head);
   out.set(body, head.length);
@@ -31,12 +34,19 @@ export function envelope(signature: string, body: Uint8Array): Uint8Array {
 }
 
 /** The signature and the catalog's bytes from a published object, or null if malformed. */
-export function openEnvelope(bytes: Uint8Array): { signature: string; body: Uint8Array } | null {
+export function openEnvelope(
+  bytes: Uint8Array,
+): { signature: string; pqSignature?: string; body: Uint8Array } | null {
   const nl = bytes.indexOf(10);
   if (nl <= 0) return null;
-  const signature = new TextDecoder().decode(bytes.subarray(0, nl)).trim();
-  if (!/^[A-Za-z0-9+/]+=*$/.test(signature)) return null;
-  return { signature, body: bytes.subarray(nl + 1) };
+  const [signature, pqSignature, ...rest] = new TextDecoder()
+    .decode(bytes.subarray(0, nl))
+    .trim()
+    .split(" ");
+  const base64 = /^[A-Za-z0-9+/]+=*$/;
+  if (!signature || !base64.test(signature) || rest.length) return null;
+  if (pqSignature !== undefined && !base64.test(pqSignature)) return null;
+  return { signature, ...(pqSignature ? { pqSignature } : {}), body: bytes.subarray(nl + 1) };
 }
 
 /** The catalog published last, for its app ids. */
@@ -61,6 +71,8 @@ export interface CatalogEnv {
   BLOBS: R2Bucket;
   /** Ed25519 private key as a JWK. Without it the catalog is built but not published. */
   CATALOG_SIGNING_KEY?: string;
+  /** ML-DSA-65 seed in base64: when set, the catalog also carries a post-quantum signature. */
+  CATALOG_SIGNING_KEY_MLDSA?: string;
   /** winget homepages looked up per run; each costs one to three requests. */
   CATALOG_WINGET_LOOKUPS?: string;
 }
@@ -128,7 +140,10 @@ export async function run(
     }
     const bytes = new TextEncoder().encode(JSON.stringify(catalog));
     const signature = await sign(env.CATALOG_SIGNING_KEY, bytes);
-    await env.BLOBS.put(CATALOG_KEY, envelope(signature, bytes), {
+    const pqSignature = env.CATALOG_SIGNING_KEY_MLDSA
+      ? signPq(env.CATALOG_SIGNING_KEY_MLDSA, bytes)
+      : undefined;
+    await env.BLOBS.put(CATALOG_KEY, envelope(signature, bytes, pqSignature), {
       customMetadata: { generated_at: catalog.generated_at },
     });
     return { published: true, report, homepages };

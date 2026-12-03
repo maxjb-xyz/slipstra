@@ -84,14 +84,10 @@ mod windows {
     }
 
     impl Listener {
-        /// Named pipes reject remote clients, and their default security descriptor gives write
-        /// access only to the creating user, SYSTEM and administrators. Phase 1 replaces that
-        /// with an explicit DACL for the current user only.
+        /// The pipe rejects remote clients and has an explicit DACL that lets only the current
+        /// user open it. (The default one also lets everyone, including anonymous, read it.)
         pub fn bind(path: &Path) -> std::io::Result<Self> {
-            let next = ServerOptions::new()
-                .first_pipe_instance(true)
-                .reject_remote_clients(true)
-                .create(path)?;
+            let next = create(path, true)?;
             Ok(Self {
                 path: path.to_path_buf(),
                 next,
@@ -100,10 +96,107 @@ mod windows {
 
         pub async fn accept(&mut self) -> std::io::Result<NamedPipeServer> {
             self.next.connect().await?;
-            let fresh = ServerOptions::new()
-                .reject_remote_clients(true)
-                .create(&self.path)?;
+            let fresh = create(&self.path, false)?;
             Ok(std::mem::replace(&mut self.next, fresh))
+        }
+    }
+
+    /// One pipe instance with the current-user-only security descriptor.
+    fn create(path: &Path, first: bool) -> std::io::Result<NamedPipeServer> {
+        let sd = UserOnly::new()?;
+        let mut attrs = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: 0,
+        };
+        // SAFETY: `attrs` and the descriptor it points to outlive the call.
+        unsafe {
+            ServerOptions::new()
+                .first_pipe_instance(first)
+                .reject_remote_clients(true)
+                .create_with_security_attributes_raw(path, &mut attrs as *mut _ as *mut c_void)
+        }
+    }
+
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
+        TOKEN_USER,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    /// A security descriptor whose protected DACL grants full access to this process's user
+    /// and nobody else, freed on drop.
+    struct UserOnly(PSECURITY_DESCRIPTOR);
+
+    impl Drop for UserOnly {
+        fn drop(&mut self) {
+            // SAFETY: allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW.
+            unsafe { LocalFree(self.0) };
+        }
+    }
+
+    impl UserOnly {
+        fn new() -> std::io::Result<Self> {
+            let sid = current_user_sid()?;
+            let sddl: Vec<u16> = format!("D:P(A;;GA;;;{sid})")
+                .encode_utf16()
+                .chain(Some(0))
+                .collect();
+            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            // SAFETY: `sddl` is NUL-terminated; `sd` receives a LocalAlloc'd descriptor.
+            let ok = unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut sd,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(Self(sd))
+        }
+    }
+
+    /// The SID of the user this process runs as, like `S-1-5-21-…`.
+    fn current_user_sid() -> std::io::Result<String> {
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: plain Win32 calls; every handle and buffer is released below.
+        unsafe {
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut len = 0u32;
+            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
+            // u64s keep the buffer aligned for TOKEN_USER.
+            let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+            let ok = GetTokenInformation(
+                token,
+                TokenUser,
+                buf.as_mut_ptr() as *mut c_void,
+                len,
+                &mut len,
+            );
+            CloseHandle(token);
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let user = &*(buf.as_ptr() as *const TOKEN_USER);
+            let mut text: *mut u16 = std::ptr::null_mut();
+            if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let n = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, n));
+            LocalFree(text as *mut c_void);
+            Ok(sid)
         }
     }
 }

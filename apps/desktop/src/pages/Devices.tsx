@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Check, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Page, Shared } from "../App";
-import type { Conflict, DeviceSummary, SyncItem } from "../types";
+import type { Conflict, DeviceSummary, Revoked, SyncItem } from "../types";
 import { Card, Icon, OsLogo, osName, Status, Tag, TopBar, useAgentChange, when } from "../ui";
 
 /** The computers on the account: approve new ones, see each one, remove one. */
@@ -27,34 +27,82 @@ export function Devices({ shared, go }: { shared: Shared; go: (p: Page) => void 
   );
 }
 
+/** Whether `code` looks like a whole approval code: 8 characters, dashes and spaces aside. */
+export function isApprovalCode(code: string): boolean {
+  return code.replace(/[-\s]/g, "").length === 8;
+}
+
+/** Where the person types the code the new computer shows. */
+export function ApprovalCodeInput({
+  value,
+  onChange,
+  name,
+  large,
+}: {
+  value: string;
+  onChange: (code: string) => void;
+  name: string;
+  large?: boolean;
+}) {
+  return (
+    <input
+      className={large ? "approval-input large" : "approval-input"}
+      aria-label={`Approval code shown on ${name}`}
+      placeholder="XXXX-XXXX"
+      autoComplete="off"
+      autoCapitalize="characters"
+      spellCheck={false}
+      maxLength={11}
+      value={value}
+      onChange={(e) => onChange(e.target.value.toUpperCase())}
+    />
+  );
+}
+
 /** Computers that signed in and wait for the person to approve them from here. */
 export function PendingApprovals({ shared }: { shared: Shared }) {
   const [error, setError] = useState<string | null>(null);
+  const [codes, setCodes] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
   const pending = shared.devices.filter((d) => d.status === "pending");
   if (!pending.length) return null;
   async function approve(deviceId: string) {
     setError(null);
+    setBusy(deviceId);
     try {
-      await invoke("approve_device", { deviceId });
+      await invoke("approve_device", { deviceId, code: codes[deviceId] ?? "" });
       shared.reload();
     } catch (e) {
       setError(String(e));
+    } finally {
+      setBusy(null);
     }
   }
   return (
     <>
       {pending.map((d) => (
-        <div className="approve" key={d.id}>
+        <form
+          className="approve"
+          key={d.id}
+          onSubmit={(e) => {
+            e.preventDefault();
+            approve(d.id);
+          }}
+        >
           <span className="approve-icon">
             <OsLogo os={d.os} size={18} />
           </span>
           <div className="approve-text">
             <div className="strong">{d.name} wants to join</div>
             <div className="muted">
-              Approve it only if it shows <span className="mono-inline">{d.fingerprint}</span>. It
-              gets your synced setup.
+              Type the code it shows to approve it. It gets your synced setup.
             </div>
           </div>
+          <ApprovalCodeInput
+            name={d.name}
+            value={codes[d.id] ?? ""}
+            onChange={(code) => setCodes((c) => ({ ...c, [d.id]: code }))}
+          />
           <button
             type="button"
             className="btn-secondary"
@@ -62,14 +110,63 @@ export function PendingApprovals({ shared }: { shared: Shared }) {
           >
             Deny
           </button>
-          <button type="button" className="btn-primary" onClick={() => approve(d.id)}>
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={busy === d.id || !isApprovalCode(codes[d.id] ?? "")}
+          >
             <Icon icon={Check} size={14} />
             Approve
           </button>
-        </div>
+        </form>
       ))}
       {error && <div className="banner danger">{error}</div>}
     </>
+  );
+}
+
+/**
+ * After a computer is removed: the profile key changed, so the old recovery code no longer
+ * works. Shows the new one until the person says they saved it.
+ */
+function NewRecoveryCode({ result, onDone }: { result: Revoked; onDone: () => void }) {
+  const [saved, setSaved] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const code = result.recoveryCode ?? "";
+  return (
+    <div className="recovery-card">
+      <div className="strong">Save your new recovery code</div>
+      <p className="muted">
+        The removed computer can't read anything synced from now on. Your old recovery code stopped
+        working: replace it with this one.
+      </p>
+      <div className="code-box">
+        <pre className="code">{code}</pre>
+        <button
+          type="button"
+          className="btn-secondary btn-small"
+          onClick={() => navigator.clipboard.writeText(code).then(() => setCopied(true))}
+        >
+          {copied && <Icon icon={Check} size={13} />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      {result.needsApproval.length > 0 && (
+        <p className="muted">
+          {result.needsApproval.join(", ")} {result.needsApproval.length === 1 ? "needs" : "need"}{" "}
+          approving again: open Slipstra there for a new approval code.
+        </p>
+      )}
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <label className="check">
+          <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />I
+          saved it in my password manager or wrote it down
+        </label>
+        <button type="button" className="btn-primary" disabled={!saved} onClick={onDone}>
+          Done
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -85,13 +182,15 @@ export function DeviceTable({
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [revoked, setRevoked] = useState<Revoked | null>(null);
   const syncing = !!shared.sync?.status?.pending;
 
   async function remove(deviceId: string) {
     setError(null);
     try {
-      await invoke("revoke_device", { deviceId });
+      const result = await invoke<Revoked>("revoke_device", { deviceId });
       setConfirming(null);
+      if (result?.recoveryCode) setRevoked(result);
       shared.reload();
     } catch (e) {
       setError(String(e));
@@ -100,6 +199,7 @@ export function DeviceTable({
 
   return (
     <>
+      {revoked && <NewRecoveryCode result={revoked} onDone={() => setRevoked(null)} />}
       <table className="t">
         <thead>
           <tr>
