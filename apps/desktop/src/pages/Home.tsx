@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { type Page, type Shared, syncedIds } from "../App";
 import type { TimelineEntry } from "../types";
 import { Card, Empty, Icon, Stat, Tag, TopBar, useAgentChange, when } from "../ui";
+import { FinishUp } from "./Brief";
 import { Conflicts, DeviceTable, PendingApprovals } from "./Devices";
 import { entryDetails, entryTitle, Source } from "./Timeline";
 
@@ -74,6 +75,7 @@ export function Home({
           </div>
         )}
         <PendingApprovals shared={shared} />
+        <FinishUp />
         <div className="stats">
           <Stat
             label="Sync status"

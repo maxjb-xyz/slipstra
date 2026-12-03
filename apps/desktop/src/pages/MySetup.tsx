@@ -32,13 +32,13 @@ const TABS: { name: string; groups: Group[]; note: string }[] = [
   },
   {
     name: "Look & settings",
-    groups: ["Look", "Fonts", "Settings"],
-    note: "Your wallpaper, colors, fonts and system settings follow you to every computer.",
+    groups: ["Look", "Fonts", "Settings", "Wi-Fi"],
+    note: "Your wallpaper, colors, fonts and system settings follow you to every computer. Wi-Fi networks come along only when you turn each one on.",
   },
   {
     name: "Browser",
-    groups: ["Extensions", "Bookmarks"],
-    note: "Extensions and bookmarks show up in the same browser on your other computers.",
+    groups: ["Default browser", "Extensions", "Bookmarks"],
+    note: "Your default browser, extensions and bookmarks show up on your other computers.",
   },
   {
     name: "Files",
@@ -336,6 +336,8 @@ function iconKind(group: Group) {
   if (group === "Fonts") return "font" as const;
   if (group === "Folders") return "folder" as const;
   if (group === "SSH keys") return "key" as const;
+  if (group === "Wi-Fi") return "wifi" as const;
+  if (group === "Default browser") return "browser" as const;
   return "file" as const;
 }
 

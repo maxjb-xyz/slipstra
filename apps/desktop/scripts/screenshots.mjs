@@ -51,6 +51,7 @@ const SHOTS = [
   ["move-review", "review", [nav("Move")]],
   ["move-review-details", "review", [nav("Move"), click(/Choose what comes over/), click(/^Apps/)]],
   ["move-transfer", "running", [nav("Move")]],
+  ["move-finish", "done", [nav("Move")]],
   ["signed-out", "signed-out", []],
   [
     "sign-in-code",

@@ -335,6 +335,27 @@ async fn move_start(skip: Vec<String>, choose: Vec<(String, String)>) -> Result<
     ask(Request::MoveStart { skip, choose }).await.map(drop)
 }
 
+/// What's left to do here after a Move: `{ tasks, open }`.
+#[tauri::command]
+async fn move_brief() -> Result<serde_json::Value, String> {
+    match ask(Request::Brief).await? {
+        Response::Brief { brief } => Ok(brief),
+        _ => Err("unexpected response from the agent".into()),
+    }
+}
+
+/// A brief task's button: open the app, or bring up the default browser prompt.
+#[tauri::command]
+async fn brief_act(id: String) -> Result<(), String> {
+    ask(Request::BriefAct { id }).await.map(drop)
+}
+
+/// Mark a brief task done or not; with no id, close the Move's list.
+#[tauri::command]
+async fn brief_mark(id: Option<String>, done: bool) -> Result<(), String> {
+    ask(Request::BriefMark { id, done }).await.map(drop)
+}
+
 /// The person checked a generated catalog match: install it on this computer.
 #[tauri::command]
 async fn confirm_match(app: String, manager: String, package: String) -> Result<(), String> {
@@ -409,6 +430,9 @@ pub fn run() {
             app_updates,
             update_app,
             move_start,
+            move_brief,
+            brief_act,
+            brief_mark,
             confirm_match,
             update_status,
             check_for_update,

@@ -285,6 +285,27 @@
       synced: false,
     },
     {
+      item: item("setting:touchpad-speed", "setting", { value: "1.5" }),
+      label: "Touchpad speed",
+      group: "Settings",
+      detail: "Mac only",
+      synced: true,
+    },
+    {
+      item: item("browser:default", "setting", { browser: "chrome" }),
+      label: "Default browser",
+      group: "Default browser",
+      detail: "Chrome",
+      synced: true,
+    },
+    ...["Home", "Home 5G", "Studio", "Café Lumen"].map((name) => ({
+      item: item(`wifi:${name}`, "wifi", { name }),
+      label: name,
+      group: "Wi-Fi",
+      synced: name === "Home",
+      sensitive: true,
+    })),
+    {
       item: item("ssh_key:id_ed25519", "dev", { name: "id_ed25519" }),
       label: "id_ed25519",
       group: "SSH keys",
@@ -574,7 +595,7 @@
         : scene === "done"
           ? {
               stage: "done",
-              progress: { running: false, done: 13, total: 13, current: "" },
+              progress: { running: false, done: 13, total: 13, current: "", entryId: "e-move" },
               steps: [],
               choices: [],
             }
@@ -584,6 +605,69 @@
               steps: [],
               choices: [],
             };
+
+  // What's left after the Move, on the finished Move and the Overview.
+  const brief =
+    scene === "done" || scene === "home"
+      ? {
+          tasks: [
+            {
+              id: "sign_in:1password",
+              kind: "sign_in",
+              title: "1Password",
+              detail: "Sign in to your 1Password account",
+              itemId: "app:1password",
+              action: "Open",
+              done: false,
+            },
+            {
+              id: "sign_in:slack",
+              kind: "sign_in",
+              title: "Slack",
+              detail: "Sign in to your workspaces",
+              itemId: "app:slack",
+              action: "Open",
+              done: false,
+            },
+            {
+              id: "sign_in:spotify",
+              kind: "sign_in",
+              title: "Spotify",
+              detail: "Sign in to Spotify",
+              itemId: "app:spotify",
+              action: "Open",
+              done: scene === "home",
+            },
+            {
+              id: "default_browser:chrome",
+              kind: "default_browser",
+              title: "Make Chrome your default browser",
+              detail:
+                "Your other computers open links in it. macOS asks you to confirm the change.",
+              itemId: "app:google-chrome",
+              action: "Set as default",
+              done: false,
+            },
+            {
+              id: "failed:app:docker-desktop",
+              kind: "failed",
+              title: "Couldn't install Docker Desktop with Homebrew",
+              detail: "Slipstra tries again on the next sync. brew: download timed out",
+              itemId: "app:docker-desktop",
+              done: false,
+            },
+            {
+              id: "sign_out",
+              kind: "sign_out",
+              title: "Sign out and back in",
+              detail:
+                "Some settings, like the touchpad and the clock, only take effect after you sign out of this computer and back in.",
+              done: false,
+            },
+          ],
+          open: 5,
+        }
+      : { tasks: [], open: 0 };
 
   const answers = {
     account: () => account,
@@ -595,6 +679,7 @@
     clipboard: () => clipboard,
     conflicts: () => [],
     move_overview: () => move,
+    move_brief: () => brief,
     confirm_match: () => null,
     app_icons: () => ({}),
     update_status: () => ({ current: "0.1.0", state: "upToDate" }),

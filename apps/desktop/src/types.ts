@@ -149,10 +149,12 @@ export interface ShareCandidate {
     | "Fonts"
     | "Dotfiles"
     | "Folders"
-    | "SSH keys";
+    | "SSH keys"
+    | "Wi-Fi"
+    | "Default browser";
   detail?: string;
   synced: boolean;
-  /** SSH keys: only synced when ticked one by one. */
+  /** SSH keys and Wi-Fi networks: only synced when turned on one by one. */
   sensitive?: boolean;
   /** Apps: each OS it installs on, or the app installed there instead. */
   runsOn?: { os: "macos" | "windows" | "linux"; instead?: string }[];
@@ -216,4 +218,22 @@ export interface AppUpdate {
   current: string | null;
   latest: string | null;
   canRollBack: boolean;
+}
+
+/** One thing left to do after a Move (crates/agent/src/brief.rs). */
+export interface BriefTask {
+  id: string;
+  kind: "sign_in" | "default_browser" | "failed" | "sign_out";
+  title: string;
+  detail: string;
+  /** The item it's about, for its icon. */
+  itemId?: string;
+  /** The button's label, when Slipstra can open something for it. */
+  action?: string;
+  done: boolean;
+}
+
+export interface Brief {
+  tasks: BriefTask[];
+  open: number;
 }

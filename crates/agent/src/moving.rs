@@ -344,6 +344,7 @@ async fn run(state: Arc<State>) {
             None
         }
     };
+    crate::brief::started(&state.data_dir, entry_id.clone());
     set_stage(&state.data_dir, Stage::Done);
     let mut p = state.moving.lock().unwrap_or_else(|p| p.into_inner());
     p.running = false;

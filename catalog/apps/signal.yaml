@@ -4,3 +4,4 @@ packages:
   winget: OpenWhisperSystems.Signal
   brew_cask: signal
   flatpak: org.signal.Signal
+sign_in: Link it from Signal on your phone

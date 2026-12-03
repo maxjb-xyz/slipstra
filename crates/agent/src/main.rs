@@ -1,15 +1,18 @@
 //! `slipstra-agent`: the always-on, user-level background service. It serves the local API
 //! the desktop app and CLI use, and owns the apply engine and its Timeline.
 
+mod brief;
 mod catalog;
 mod clipboard;
 mod deploy;
 mod files;
 mod helper;
+mod launch;
 mod moving;
 mod saves;
 mod service;
 mod sync;
+mod wifi;
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -341,6 +344,8 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             | Request::Conflicts
             | Request::Updates
             | Request::Move
+            | Request::Brief
+            | Request::BriefAct { .. }
     );
     let before = state.account.state().ok().flatten().map(|a| a.status);
     let resp = handle_inner(req, state.clone()).await;
@@ -477,7 +482,25 @@ async fn handle_inner(req: Request, state: Arc<State>) -> Response {
                 i.value.clear();
                 i.children = None;
             }
+            // Wi-Fi networks being turned on: read their passwords now.
+            let items = match wifi::fill(state.ctx.os, items).await {
+                Ok(i) => i,
+                Err(e) => return error(e),
+            };
             ok(sync::sync_from_here(&state, items).await)
+        }
+        Request::Brief => Response::Brief {
+            brief: brief::overview(&state).await,
+        },
+        Request::BriefAct { id } => ok(brief::act(&state, &id).await),
+        Request::BriefMark { id, done } => {
+            let s = state.clone();
+            ok(
+                tokio::task::spawn_blocking(move || brief::mark(&s, id.as_deref(), done))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r),
+            )
         }
         Request::Updates => {
             let os = state.ctx.os;

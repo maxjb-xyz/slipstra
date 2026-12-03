@@ -2,6 +2,7 @@
 
 pub mod apps;
 pub mod browsers;
+pub mod default_browser;
 pub mod dev;
 pub mod fonts;
 pub mod look;
@@ -10,6 +11,7 @@ pub mod settings;
 pub mod share;
 pub mod steam;
 mod vdf;
+pub mod wifi;
 
 use slipstra_core::Os;
 
@@ -36,6 +38,11 @@ pub struct ScanReport {
     /// OS settings Slipstra can carry to another OS, and whether each is on here.
     pub settings: Vec<settings::SettingState>,
     pub dev: dev::DevSetup,
+    /// The browser that opens links, by its key in [`default_browser::BROWSERS`].
+    pub default_browser: Option<String>,
+    /// Wi-Fi networks this computer remembers, by name only (passwords are read when one
+    /// is picked).
+    pub wifi: Vec<wifi::WifiNetwork>,
 }
 
 /// Run every scanner for the current OS.
@@ -59,8 +66,23 @@ pub fn scan() -> ScanReport {
             })
             .unwrap_or_default(),
         look: look::scan(),
-        settings: settings::scan(Os::current(), settings::run_here),
+        settings: {
+            let mut found = settings::scan(Os::current(), settings::run_here);
+            // Touchpad settings only on a computer that has a touchpad, where that's known.
+            if settings::has_touchpad() == Some(false) {
+                found.retain(|s| {
+                    settings::SETTINGS
+                        .iter()
+                        .any(|x| x.id == s.id && !x.touchpad)
+                });
+            }
+            found
+        },
         dev: dev::scan(),
+        default_browser: home().and_then(|h| {
+            default_browser::scan(Os::current(), &h, settings::run_here).map(|b| b.key.to_string())
+        }),
+        wifi: wifi::scan(Os::current(), settings::run_here),
     }
 }
 

@@ -5,3 +5,4 @@ packages:
   brew_cask: epic-games
 alternatives:
   linux: heroic
+sign_in: Sign in to the Epic Games Launcher

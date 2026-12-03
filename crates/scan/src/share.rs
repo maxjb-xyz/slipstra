@@ -22,7 +22,11 @@
 //! - save folders of games in the game catalog, up to 8 MB, everywhere
 //!   (`game_save:<game>`);
 //! - bookmarks of Chrome, Edge and Brave's main profile, everywhere (`bookmarks:<browser>`);
-//! - fonts the person installed, everywhere (`font:<file>`).
+//! - fonts the person installed, everywhere (`font:<file>`);
+//! - the default browser, everywhere (`browser:default`, see [`crate::default_browser`]);
+//! - saved Wi-Fi networks, everywhere, only one by one (`wifi:<name>`, marked `sensitive`;
+//!   the password is read when one is picked, see [`crate::wifi`]);
+//! - touchpad speed, only to computers on the same OS (`setting:touchpad-speed`).
 //!
 //! Bookmarks, fonts and the wallpaper carry `localPath` instead of their content: the agent reads the file
 //! only when it's picked.
@@ -260,6 +264,8 @@ pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -
         .map(|h| app_configs(h, report.os, &found))
         .unwrap_or_default();
     out.extend(settings(report));
+    out.extend(wifi(report));
+    out.extend(default_browser(report));
     out.extend(apps);
     out.extend(tools);
     out.extend(globals(report));
@@ -380,6 +386,24 @@ pub fn settings(report: &ScanReport) -> Vec<Candidate> {
         .iter()
         .filter_map(|s| {
             let setting = crate::settings::SETTINGS.iter().find(|x| x.id == s.id)?;
+            if setting.number {
+                // Numbers mean different things on each OS, so only the same OS gets them.
+                let value = s.value.clone()?;
+                return Some(Candidate {
+                    item: item(
+                        setting.item_id(),
+                        Category::Setting,
+                        Scope::Os { os: report.os },
+                        json!({ "value": value }),
+                    ),
+                    label: setting.label.into(),
+                    group: "Settings".into(),
+                    detail: Some(format!("{} only", os_name(report.os))),
+                    synced: false,
+                    sensitive: false,
+                    runs_on: vec![],
+                });
+            }
             Some(Candidate {
                 item: item(
                     setting.item_id(),
@@ -396,6 +420,62 @@ pub fn settings(report: &ScanReport) -> Vec<Candidate> {
             })
         })
         .collect()
+}
+
+fn os_name(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "Windows",
+        Os::Macos => "Mac",
+        Os::Linux => "Linux",
+    }
+}
+
+/// Wi-Fi networks, everywhere (`wifi:<name>`). Off until the person turns each one on: the
+/// password is read then, by the agent, never as part of a scan.
+pub fn wifi(report: &ScanReport) -> Vec<Candidate> {
+    report
+        .wifi
+        .iter()
+        .map(|n| Candidate {
+            item: item(
+                format!("{}{}", crate::wifi::PREFIX, n.name),
+                Category::Wifi,
+                Scope::Everywhere,
+                json!({ "name": n.name }),
+            ),
+            label: n.name.clone(),
+            group: "Wi-Fi".into(),
+            detail: None,
+            synced: false,
+            sensitive: true,
+            runs_on: vec![],
+        })
+        .collect()
+}
+
+/// The browser that opens links, everywhere (`browser:default`).
+pub fn default_browser(report: &ScanReport) -> Vec<Candidate> {
+    let Some(b) = report
+        .default_browser
+        .as_deref()
+        .and_then(crate::default_browser::find)
+    else {
+        return vec![];
+    };
+    vec![Candidate {
+        item: item(
+            crate::default_browser::ITEM_ID.into(),
+            Category::Setting,
+            Scope::Everywhere,
+            json!({ "browser": b.key }),
+        ),
+        label: "Default browser".into(),
+        group: "Default browser".into(),
+        detail: Some(b.name.into()),
+        synced: false,
+        sensitive: false,
+        runs_on: vec![],
+    }]
 }
 
 /// Settings files of `apps` that exist here and that the catalog knows how to carry to
@@ -839,6 +919,8 @@ mod tests {
                 idle_minutes: Some(5),
             },
             dev: DevSetup::default(),
+            default_browser: None,
+            wifi: vec![],
         }
     }
 
@@ -946,6 +1028,42 @@ mod tests {
                 .as_ref()
         );
         assert!(app_configs(h, Os::Macos, &[&catalog["vscode"]]).is_empty());
+    }
+
+    #[test]
+    fn wifi_default_browser_and_touchpad_speed() {
+        let mut r = report(Os::Linux);
+        r.wifi = vec![crate::wifi::WifiNetwork {
+            name: "Home".into(),
+        }];
+        r.default_browser = Some("firefox".into());
+        r.settings = vec![
+            crate::settings::SettingState {
+                id: "touchpad-speed".into(),
+                on: true,
+                value: Some("0.25".into()),
+            },
+            crate::settings::SettingState {
+                id: "tap-to-click".into(),
+                on: true,
+                value: None,
+            },
+        ];
+        let got = candidates(&r, &slipstra_catalog::builtin());
+        let find = |id: &str| got.iter().find(|c| c.item.id == id).unwrap();
+        let wifi = find("wifi:Home");
+        assert!(wifi.sensitive);
+        assert_eq!(wifi.item.category, Category::Wifi);
+        assert!(wifi.item.value.get("password").is_none());
+        let browser = find("browser:default");
+        assert_eq!(browser.item.value["browser"], "firefox");
+        assert_eq!(browser.detail.as_deref(), Some("Firefox"));
+        let speed = find("setting:touchpad-speed");
+        assert_eq!(speed.item.scope, Scope::Os { os: Os::Linux });
+        assert_eq!(speed.item.value["value"], "0.25");
+        let tap = find("setting:tap-to-click");
+        assert_eq!(tap.item.scope, Scope::Everywhere);
+        assert_eq!(tap.item.value["on"], true);
     }
 
     #[test]

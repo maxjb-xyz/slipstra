@@ -4,3 +4,4 @@ packages:
   winget: Discord.Discord
   brew_cask: discord
   flatpak: com.discordapp.Discord
+sign_in: Sign in to Discord

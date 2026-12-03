@@ -4,3 +4,4 @@ packages:
   winget: Bitwarden.Bitwarden
   brew_cask: bitwarden
   flatpak: com.bitwarden.desktop
+sign_in: Sign in to your Bitwarden vault

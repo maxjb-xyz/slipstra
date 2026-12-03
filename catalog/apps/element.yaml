@@ -4,3 +4,4 @@ packages:
   winget: Element.Element
   brew_cask: element
   flatpak: im.riot.Riot
+sign_in: Sign in to your Matrix account

@@ -116,6 +116,7 @@ fn valid_app(app: &RemoteApp) -> bool {
         homepage: None,
         confidence: BTreeMap::new(),
         generated: true,
+        sign_in: None,
     };
     let packages = converted.package_list();
     id_ok
@@ -173,6 +174,7 @@ pub fn verify(bytes: &[u8], signature: &str, key: &[u8; 32]) -> Result<Generated
                     .map(|(k, c)| (k, (c * 100.0).round() as u8))
                     .collect(),
                 generated: true,
+                sign_in: None,
             };
             (app.id.clone(), app)
         })

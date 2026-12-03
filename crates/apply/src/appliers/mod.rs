@@ -2,6 +2,7 @@
 
 pub mod app_config;
 pub mod bookmarks;
+pub mod default_browser;
 pub mod desktop;
 pub mod dev_tool;
 pub mod extension;
@@ -15,6 +16,7 @@ pub mod settings;
 pub mod ssh_key;
 pub mod steam;
 pub mod update;
+pub mod wifi;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -71,6 +73,12 @@ pub fn builtin(
         Box::new(desktop::AccentColor::new(os, shell.clone())),
         Box::new(desktop::IdleLock::new(os, shell.clone())),
         Box::new(settings::Settings::new(os, shell.clone())),
+        Box::new(default_browser::DefaultBrowser::new(
+            os,
+            shell.clone(),
+            crate::paths::home().unwrap_or_default(),
+        )),
+        Box::new(wifi::Wifi::new(os, shell.clone())),
         Box::new(
             extension::ChromeExtensions::new(os, shell.clone(), crate::paths::home())
                 .with_helper(helper.clone()),

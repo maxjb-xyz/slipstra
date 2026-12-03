@@ -1742,3 +1742,36 @@ html.linux .move-bar {
 .setup-note {
   padding-top: 12px;
 }
+
+/* The brief after a Move: what's left to do, one row each. */
+.phase.task {
+  gap: 12px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.task-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--sl-raised);
+  color: var(--sl-text-secondary);
+}
+.task-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 13px;
+}
+.task-text .name {
+  font-weight: 550;
+}
+.task-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}

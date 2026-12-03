@@ -7,6 +7,7 @@ import {
   FileText,
   Folder,
   Gamepad2,
+  Globe,
   KeyRound,
   type LucideIcon,
   Palette,
@@ -14,6 +15,7 @@ import {
   Settings2,
   SquareTerminal,
   Type,
+  Wifi,
 } from "lucide-react";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import type { SimpleIcon } from "simple-icons";
@@ -207,6 +209,8 @@ const KIND_ICON: Record<string, LucideIcon> = {
   folder: Folder,
   key: KeyRound,
   dev: SquareTerminal,
+  wifi: Wifi,
+  browser: Globe,
 };
 
 function luminance(hex: string): number {

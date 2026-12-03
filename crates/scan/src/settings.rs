@@ -21,6 +21,11 @@ pub enum Store {
         domain: &'static str,
         key: &'static str,
     },
+    /// A macOS preference that holds a number, like the trackpad's speed.
+    DefaultsFloat {
+        domain: &'static str,
+        key: &'static str,
+    },
     /// A Windows registry value under `HKCU`, through `reg`. DWORDs as decimal text.
     Registry {
         key: &'static str,
@@ -47,6 +52,11 @@ pub struct Setting {
     pub windows: &'static [Write],
     pub macos: &'static [Write],
     pub linux: &'static [Write],
+    /// Only means something with a touchpad: skipped on a computer known to have none.
+    pub touchpad: bool,
+    /// Carries a number (`{ "value": "1.5" }`) instead of on or off. Numbers don't mean the
+    /// same between systems, so these only go to computers on the same OS.
+    pub number: bool,
 }
 
 impl Setting {
@@ -93,6 +103,8 @@ pub const SETTINGS: &[Setting] = &[
         }],
         // GNOME's Files always shows them.
         linux: &[],
+        touchpad: false,
+        number: false,
     },
     Setting {
         id: "show-hidden-files",
@@ -125,11 +137,14 @@ pub const SETTINGS: &[Setting] = &[
             off: "false",
             missing: None,
         }],
+        touchpad: false,
+        number: false,
     },
     Setting {
         id: "natural-scrolling",
         label: "Natural scrolling on the touchpad",
-        // Windows keeps it per touchpad driver.
+        // Windows keeps it per touchpad driver. On a Mac this one switch covers mice too:
+        // macOS has no separate one, so a mouse can't be set apart there.
         windows: &[],
         macos: &[Write {
             store: Store::Defaults {
@@ -149,6 +164,60 @@ pub const SETTINGS: &[Setting] = &[
             off: "false",
             missing: None,
         }],
+        touchpad: true,
+        number: false,
+    },
+    Setting {
+        id: "tap-to-click",
+        label: "Tap to click on the touchpad",
+        // Windows keeps it per touchpad driver.
+        windows: &[],
+        macos: &[Write {
+            store: Store::Defaults {
+                domain: "com.apple.AppleMultitouchTrackpad",
+                key: "Clicking",
+            },
+            on: "1",
+            off: "0",
+            missing: Some(false),
+        }],
+        linux: &[Write {
+            store: Store::Gsettings {
+                schema: "org.gnome.desktop.peripherals.touchpad",
+                key: "tap-to-click",
+            },
+            on: "true",
+            off: "false",
+            missing: None,
+        }],
+        touchpad: true,
+        number: false,
+    },
+    Setting {
+        id: "touchpad-speed",
+        label: "Touchpad speed",
+        // Windows keeps it per touchpad driver.
+        windows: &[],
+        macos: &[Write {
+            store: Store::DefaultsFloat {
+                domain: "NSGlobalDomain",
+                key: "com.apple.trackpad.scaling",
+            },
+            on: "",
+            off: "",
+            missing: None,
+        }],
+        linux: &[Write {
+            store: Store::Gsettings {
+                schema: "org.gnome.desktop.peripherals.touchpad",
+                key: "speed",
+            },
+            on: "",
+            off: "",
+            missing: None,
+        }],
+        touchpad: true,
+        number: true,
     },
     Setting {
         id: "clock-24h",
@@ -193,6 +262,8 @@ pub const SETTINGS: &[Setting] = &[
             off: "'12h'",
             missing: None,
         }],
+        touchpad: false,
+        number: false,
     },
 ];
 
@@ -209,7 +280,9 @@ impl Store {
     pub fn read(&self) -> Command {
         match *self {
             Store::Gsettings { schema, key } => ("gsettings", strings(&["get", schema, key])),
-            Store::Defaults { domain, key } => ("defaults", strings(&["read", domain, key])),
+            Store::Defaults { domain, key } | Store::DefaultsFloat { domain, key } => {
+                ("defaults", strings(&["read", domain, key]))
+            }
             Store::Registry { key, value, .. } => ("reg", strings(&["query", key, "/v", value])),
         }
     }
@@ -217,7 +290,7 @@ impl Store {
     /// The value from the read command's output; `None` when it isn't set.
     pub fn parse(&self, out: &str) -> Option<String> {
         match self {
-            Store::Gsettings { .. } | Store::Defaults { .. } => {
+            Store::Gsettings { .. } | Store::Defaults { .. } | Store::DefaultsFloat { .. } => {
                 Some(out.trim().to_string()).filter(|s| !s.is_empty())
             }
             Store::Registry { dword, .. } => {
@@ -242,6 +315,9 @@ impl Store {
                 let b = if raw == "1" { "true" } else { "false" };
                 ("defaults", strings(&["write", domain, key, "-bool", b]))
             }
+            Store::DefaultsFloat { domain, key } => {
+                ("defaults", strings(&["write", domain, key, "-float", raw]))
+            }
             Store::Registry { key, value, dword } => {
                 let kind = if dword { "REG_DWORD" } else { "REG_SZ" };
                 (
@@ -256,7 +332,9 @@ impl Store {
     pub fn clear(&self) -> Command {
         match *self {
             Store::Gsettings { schema, key } => ("gsettings", strings(&["reset", schema, key])),
-            Store::Defaults { domain, key } => ("defaults", strings(&["delete", domain, key])),
+            Store::Defaults { domain, key } | Store::DefaultsFloat { domain, key } => {
+                ("defaults", strings(&["delete", domain, key]))
+            }
             Store::Registry { key, value, .. } => {
                 ("reg", strings(&["delete", key, "/v", value, "/f"]))
             }
@@ -286,6 +364,19 @@ pub fn state(writes: &[Write], values: &[Option<String>]) -> Option<bool> {
 pub struct SettingState {
     pub id: String,
     pub on: bool,
+    /// The number, for settings that carry one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+/// A number as `defaults` or `gsettings` prints it, if it is one. Numbers are all a number
+/// setting accepts, from the scan or from another computer.
+pub fn number(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    raw.parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+        .map(|_| raw.to_string())
 }
 
 /// Each setting this OS has, with whether it's on here; settings that can't be read are
@@ -305,12 +396,58 @@ pub fn scan(os: Os, run: impl Fn(&str, &[String]) -> Option<String>) -> Vec<Sett
                     run(cmd, &args).and_then(|out| w.store.parse(&out))
                 })
                 .collect();
+            if s.number {
+                let value = values.first()?.as_deref().and_then(number)?;
+                return Some(SettingState {
+                    id: s.id.to_string(),
+                    on: true,
+                    value: Some(value),
+                });
+            }
             state(writes, &values).map(|on| SettingState {
                 id: s.id.to_string(),
                 on,
+                value: None,
             })
         })
         .collect()
+}
+
+/// Whether this computer has a touchpad, where that can be told for sure: on Linux from
+/// udev's `ID_INPUT_TOUCHPAD` (what libinput goes by), or failing that the input device
+/// names. `None` on macOS and Windows, where touchpad settings are kept and written whether
+/// or not one is plugged in, so writing them is harmless.
+pub fn has_touchpad() -> Option<bool> {
+    if cfg!(target_os = "linux") {
+        Some(linux_touchpad(
+            std::path::Path::new("/run/udev/data"),
+            std::fs::read_to_string("/proc/bus/input/devices")
+                .ok()
+                .as_deref(),
+        ))
+    } else {
+        None
+    }
+}
+
+fn linux_touchpad(udev: &std::path::Path, devices: Option<&str>) -> bool {
+    let from_udev = std::fs::read_dir(udev).ok().map(|dir| {
+        dir.flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("c13:"))
+            .any(|e| {
+                std::fs::read_to_string(e.path())
+                    .is_ok_and(|t| t.lines().any(|l| l == "E:ID_INPUT_TOUCHPAD=1"))
+            })
+    });
+    if from_udev == Some(true) {
+        return true;
+    }
+    devices.is_some_and(|d| {
+        d.lines().filter(|l| l.starts_with("N: Name=")).any(|l| {
+            let l = l.to_lowercase();
+            l.contains("touchpad") || l.contains("trackpad")
+        })
+    })
 }
 
 /// Run a command on this computer, for [`scan`].
@@ -409,10 +546,58 @@ mod tests {
         let got = scan(Os::Macos, |_, args| {
             (args[2] == "AppleShowAllExtensions").then(|| "1\n".to_string())
         });
-        let has = |id: &str, on| got.contains(&SettingState { id: id.into(), on });
+        let has = |id: &str, on| {
+            got.contains(&SettingState {
+                id: id.into(),
+                on,
+                value: None,
+            })
+        };
         assert!(has("show-file-extensions", true));
         assert!(has("show-hidden-files", false));
         assert!(has("natural-scrolling", true));
         assert!(!got.iter().any(|s| s.id == "clock-24h"));
+        // A number setting with nothing set isn't offered.
+        assert!(!got.iter().any(|s| s.id == "touchpad-speed"));
+    }
+
+    #[test]
+    fn reads_numbers() {
+        let got = scan(Os::Linux, |_, args| match args[2].as_str() {
+            "speed" => Some("0.29411764705882359\n".into()),
+            _ => None,
+        });
+        let speed = got.iter().find(|s| s.id == "touchpad-speed").unwrap();
+        assert_eq!(speed.value.as_deref(), Some("0.29411764705882359"));
+        assert_eq!(number(" 1.5\n"), Some("1.5".into()));
+        assert_eq!(number("'24h'"), None);
+        assert_eq!(number("NaN"), None);
+        let mac = find("setting:touchpad-speed").unwrap().on(Os::Macos)[0].store;
+        assert_eq!(
+            mac.write("1.5").1,
+            [
+                "write",
+                "NSGlobalDomain",
+                "com.apple.trackpad.scaling",
+                "-float",
+                "1.5"
+            ]
+        );
+    }
+
+    #[test]
+    fn finds_touchpads() {
+        let d = tempfile::tempdir().unwrap();
+        let mouse = "N: Name=\"Logitech USB Receiver\"\nH: Handlers=mouse0\n";
+        assert!(!linux_touchpad(d.path(), Some(mouse)));
+        let laptop = "N: Name=\"SynPS/2 Synaptics TouchPad\"\n";
+        assert!(linux_touchpad(d.path(), Some(laptop)));
+        std::fs::write(
+            d.path().join("c13:70"),
+            "E:ID_INPUT=1\nE:ID_INPUT_TOUCHPAD=1\n",
+        )
+        .unwrap();
+        assert!(linux_touchpad(d.path(), Some(mouse)));
+        assert!(!linux_touchpad(std::path::Path::new("/nope"), None));
     }
 }

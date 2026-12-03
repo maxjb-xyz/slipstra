@@ -5,3 +5,4 @@ packages:
   winget: Telegram.TelegramDesktop
   brew_cask: telegram-desktop
   flatpak: org.telegram.desktop
+sign_in: Sign in with your phone number

@@ -3,3 +3,4 @@ name: Notion
 packages:
   winget: Notion.Notion
   brew_cask: notion
+sign_in: Sign in to Notion
