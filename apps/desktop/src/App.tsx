@@ -128,6 +128,10 @@ function Shell() {
   const move = useMove();
   // This computer is new and its Move is waiting for the person, or running.
   const moveHere = move.overview?.stage === "review" || !!move.overview?.progress.running;
+  // A Move that just finished stays on its Finish step, with what's left to do, until the
+  // person closes it.
+  const [closedFinish, setClosedFinish] = useState(false);
+  const justMoved = !!move.overview?.progress.entryId && !closedFinish;
   const signedIn = canSync(shared.account);
   const waiting = shared.devices.filter((d) => d.status === "pending").length;
 
@@ -144,9 +148,16 @@ function Shell() {
   useShortcuts(setPage);
 
   // The Move on a new computer takes the whole window, like an installer.
-  if (page === "Move" && moveHere && move.overview) {
+  if (page === "Move" && (moveHere || justMoved) && move.overview) {
     return (
-      <Move overview={move.overview} onChange={move.reload} onClose={() => setPage("Overview")} />
+      <Move
+        overview={move.overview}
+        onChange={move.reload}
+        onClose={() => {
+          if (justMoved && !moveHere) setClosedFinish(true);
+          setPage("Overview");
+        }}
+      />
     );
   }
 

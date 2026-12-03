@@ -381,6 +381,7 @@ pub fn settings(report: &ScanReport) -> Vec<Candidate> {
                     detail: Some(format!("{} only", os_name(report.os))),
                     synced: false,
                     sensitive: false,
+                    runs_on: vec![],
                 });
             }
             Some(Candidate {
@@ -427,6 +428,7 @@ pub fn wifi(report: &ScanReport) -> Vec<Candidate> {
             detail: None,
             synced: false,
             sensitive: true,
+            runs_on: vec![],
         })
         .collect()
 }
@@ -452,6 +454,7 @@ pub fn default_browser(report: &ScanReport) -> Vec<Candidate> {
         detail: Some(b.name.into()),
         synced: false,
         sensitive: false,
+        runs_on: vec![],
     }]
 }
 

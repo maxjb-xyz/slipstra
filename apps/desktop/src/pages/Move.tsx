@@ -15,6 +15,7 @@ import { type Page, type Shared, syncedIds } from "../App";
 import { sentence } from "../text";
 import type { MoveOverview } from "../types";
 import { AppIcon, Card, Icon, Logo, OsLogo, Status, useAgentChange } from "../ui";
+import { FinishUp } from "./Brief";
 
 type Step = MoveOverview["steps"][number];
 
@@ -245,6 +246,7 @@ export function Move({
           </>
         )}
         {stepNo !== 1 && <Transfer progress={progress} plan={plan.current} finished={finished} />}
+        {finished && <FinishUp title="Before you start" />}
       </div>
     </div>
   );
