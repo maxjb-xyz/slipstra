@@ -3960,7 +3960,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "slipstra-account"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.22.1",
  "keyring",
@@ -3975,7 +3975,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-agent"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3998,7 +3998,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-apply"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4014,7 +4014,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-catalog"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -4028,7 +4028,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -4041,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-clipboard"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "arboard",
  "objc2",
@@ -4057,7 +4057,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -4067,7 +4067,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-desktop"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4084,7 +4084,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-ipc"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "libc",
  "serde",
@@ -4096,7 +4096,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-scan"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4109,7 +4109,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-sync"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "futures-util",
  "serde",
@@ -4125,7 +4125,7 @@ dependencies = [
 
 [[package]]
 name = "slipstra-vault"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",

@@ -20,9 +20,9 @@ const GNOME_SCHEMA: &str = "org.gnome.desktop.interface";
 const WIN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const WIN_VALUES: [&str; 2] = ["AppsUseLightTheme", "SystemUsesLightTheme"];
 
-/// Linux desktops whose light/dark setting Slipstra knows.
+/// Linux desktops whose look settings Slipstra knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Desktop {
+pub(crate) enum Desktop {
     Kde,
     Gnome,
 }
@@ -44,41 +44,12 @@ impl DarkMode {
             .ok_or_else(|| failed("look:dark-mode needs a true/false \"dark\" value"))
     }
 
-    /// Plasma when its color scheme tool is here (checked first: Plasma also has GNOME's
-    /// setting for GTK apps, but doesn't follow it), else GNOME when its setting answers.
     fn desktop(&self) -> Option<Desktop> {
-        if self.shell.has("plasma-apply-colorscheme") {
-            Some(Desktop::Kde)
-        } else if self
-            .shell
-            .run("gsettings", &["get", GNOME_SCHEMA, "color-scheme"])
-            .is_ok_and(|o| o.success)
-        {
-            Some(Desktop::Gnome)
-        } else {
-            None
-        }
+        linux_desktop(self.shell.as_ref())
     }
 
     fn kde_scheme(&self) -> Option<String> {
-        let read = ["kreadconfig6", "kreadconfig5"]
-            .into_iter()
-            .find(|p| self.shell.has(p))?;
-        let out = self
-            .shell
-            .run_ok(
-                read,
-                &[
-                    "--file",
-                    "kdeglobals",
-                    "--group",
-                    "General",
-                    "--key",
-                    "ColorScheme",
-                ],
-            )
-            .ok()?;
-        Some(out.trim().to_string()).filter(|s| !s.is_empty())
+        kde_read(self.shell.as_ref(), "kdeglobals", "General", "ColorScheme")
     }
 
     fn set_kde(&self, scheme: &str) -> Result<()> {
@@ -142,6 +113,52 @@ impl DarkMode {
             .ok()?;
         parse_reg_dword(&out)
     }
+}
+
+/// Plasma when its color scheme tool is here (checked first: Plasma also has GNOME's
+/// settings for GTK apps, but doesn't follow them), else GNOME when its settings answer.
+pub(crate) fn linux_desktop(shell: &dyn Shell) -> Option<Desktop> {
+    if shell.has("plasma-apply-colorscheme") {
+        Some(Desktop::Kde)
+    } else if shell
+        .run("gsettings", &["get", GNOME_SCHEMA, "color-scheme"])
+        .is_ok_and(|o| o.success)
+    {
+        Some(Desktop::Gnome)
+    } else {
+        None
+    }
+}
+
+/// A KDE config value (`kreadconfig6`, or 5 on Plasma 5), if it's set.
+pub(crate) fn kde_read(shell: &dyn Shell, file: &str, group: &str, key: &str) -> Option<String> {
+    let read = ["kreadconfig6", "kreadconfig5"]
+        .into_iter()
+        .find(|p| shell.has(p))?;
+    let out = shell
+        .run_ok(read, &["--file", file, "--group", group, "--key", key])
+        .ok()?;
+    Some(out.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Set a KDE config value, or delete it when `value` is None.
+pub(crate) fn kde_write(
+    shell: &dyn Shell,
+    file: &str,
+    group: &str,
+    key: &str,
+    value: Option<&str>,
+) -> Result<()> {
+    let write = ["kwriteconfig6", "kwriteconfig5"]
+        .into_iter()
+        .find(|p| shell.has(p))
+        .ok_or_else(|| failed("KDE's kwriteconfig isn't here"))?;
+    let mut args = vec!["--file", file, "--group", group, "--key", key];
+    match value {
+        Some(v) => args.push(v),
+        None => args.push("--delete"),
+    }
+    shell.run_ok(write, &args).map(drop)
 }
 
 /// `    AppsUseLightTheme    REG_DWORD    0x0` → 0

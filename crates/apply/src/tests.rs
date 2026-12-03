@@ -1481,3 +1481,233 @@ fn ssh_keys_are_private_and_never_replace_another_key() {
     );
     assert!(keys.check(&Action::Add, &bad).is_err());
 }
+
+#[test]
+fn wallpaper_is_saved_and_set_on_each_desktop() {
+    use crate::appliers::desktop::{parse_reg_sz, Wallpaper};
+    let f = fixture();
+    let chunks = f.data.join("chunks");
+    let id = "d".repeat(64);
+    std::fs::create_dir_all(&chunks).unwrap();
+    std::fs::write(chunks.join(&id), b"jpeg").unwrap();
+    let files = || FileApplier::new(Some(f.home.clone())).with_chunks(chunks.clone());
+    let wall = item(
+        "look:wallpaper",
+        Category::Look,
+        json!({ "file": "Lake View.jpg", "chunks": [id], "bytes": 4 }),
+    );
+    let saved = f.home.join("Pictures/Slipstra/Lake View.jpg");
+
+    // KDE: Plasma's own tool, and undo goes back to the picture in its config.
+    let old = f.home.join("Pictures/old.png");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, b"png").unwrap();
+    std::fs::create_dir_all(f.home.join(".config")).unwrap();
+    std::fs::write(
+        f.home
+            .join(".config/plasma-org.kde.plasma.desktop-appletsrc"),
+        format!(
+            "[Containments][1][Wallpaper][org.kde.image][General]\nImage=file://{}\n",
+            old.display()
+        ),
+    )
+    .unwrap();
+    let kde = Arc::new(FakeShell::default());
+    let w = Wallpaper::new(Os::Linux, kde.clone(), files());
+    assert_eq!(w.check(&Action::Add, &wall), Ok(()));
+    let before = w.capture(&wall).unwrap();
+    assert_eq!(before["path"], old.display().to_string());
+    w.apply(&wall).unwrap();
+    assert_eq!(std::fs::read(&saved).unwrap(), b"jpeg");
+    w.restore(&wall, &before).unwrap();
+    let sets: Vec<String> = kde
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("plasma-apply-wallpaperimage"))
+        .collect();
+    assert_eq!(
+        sets,
+        [
+            format!("plasma-apply-wallpaperimage {}", saved.display()),
+            format!("plasma-apply-wallpaperimage {}", old.display()),
+        ]
+    );
+
+    // GNOME: a file URI with the space escaped, for light and dark.
+    let gnome = Arc::new(FakeShell::default());
+    gnome
+        .missing
+        .lock()
+        .unwrap()
+        .push("plasma-apply-colorscheme".into());
+    Wallpaper::new(Os::Linux, gnome.clone(), files())
+        .apply(&wall)
+        .unwrap();
+    let uri = format!("file://{}", saved.display()).replace(' ', "%20");
+    assert!(gnome.calls().contains(&format!(
+        "gsettings set org.gnome.desktop.background picture-uri {uri}"
+    )));
+    assert!(gnome.calls().contains(&format!(
+        "gsettings set org.gnome.desktop.background picture-uri-dark {uri}"
+    )));
+
+    // macOS through AppKit, Windows through SystemParametersInfo.
+    let mac = Arc::new(FakeShell::default());
+    Wallpaper::new(Os::Macos, mac.clone(), files())
+        .apply(&wall)
+        .unwrap();
+    assert!(mac.calls()[0].starts_with("osascript -l JavaScript -e ObjC.import('AppKit')"));
+    let win = Arc::new(FakeShell::default());
+    Wallpaper::new(Os::Windows, win.clone(), files())
+        .apply(&wall)
+        .unwrap();
+    assert!(win.calls()[0].contains("SystemParametersInfo(20, 0, '"));
+    assert_eq!(
+        parse_reg_sz("\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    WallPaper    REG_SZ    C:\\Users\\m\\a b.jpg\r\n"),
+        Some(r"C:\Users\m\a b.jpg".into())
+    );
+
+    // A name that could leave the folder is refused.
+    let bad = item(
+        "look:wallpaper",
+        Category::Look,
+        json!({ "file": "../x.jpg", "chunks": [], "bytes": 0 }),
+    );
+    assert!(w.check(&Action::Add, &bad).is_err());
+}
+
+#[test]
+fn accent_color_maps_to_each_desktop() {
+    use crate::appliers::desktop::AccentColor;
+    let purple = item(
+        "look:accent-color",
+        Category::Look,
+        json!({ "accent": "purple" }),
+    );
+
+    let mac = Arc::new(FakeShell::default());
+    mac.answer("defaults read -g AppleAccentColor", false, "");
+    let a = AccentColor::new(Os::Macos, mac.clone());
+    let before = a.capture(&purple).unwrap();
+    assert_eq!(before, json!({ "macAccent": null }));
+    a.apply(&purple).unwrap();
+    a.restore(&purple, &before).unwrap();
+    let calls = mac.calls();
+    assert!(calls.contains(&"defaults write -g AppleAccentColor -int 5".to_string()));
+    assert!(calls.contains(&"defaults delete -g AppleAccentColor".to_string()));
+
+    let kde = Arc::new(FakeShell::default());
+    kde.answer(
+        "kreadconfig6 --file kdeglobals --group General --key AccentColor",
+        true,
+        "61,174,233\n",
+    );
+    let a = AccentColor::new(Os::Linux, kde.clone());
+    let before = a.capture(&purple).unwrap();
+    a.apply(&purple).unwrap();
+    a.restore(&purple, &before).unwrap();
+    let sets: Vec<String> = kde
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("plasma-apply-colorscheme"))
+        .collect();
+    assert_eq!(
+        sets,
+        [
+            "plasma-apply-colorscheme --accent-color #a550a7",
+            "plasma-apply-colorscheme --accent-color #3daee9"
+        ]
+    );
+
+    let gnome = Arc::new(FakeShell::default());
+    gnome
+        .missing
+        .lock()
+        .unwrap()
+        .push("plasma-apply-colorscheme".into());
+    gnome.answer(
+        "gsettings get org.gnome.desktop.interface accent-color",
+        true,
+        "'blue'",
+    );
+    let a = AccentColor::new(Os::Linux, gnome.clone());
+    assert_eq!(a.check(&Action::Add, &purple), Ok(()));
+    a.apply(&purple).unwrap();
+    assert!(gnome
+        .calls()
+        .contains(&"gsettings set org.gnome.desktop.interface accent-color purple".to_string()));
+
+    // Windows says plainly that it can't, rather than half-setting it.
+    let win = AccentColor::new(Os::Windows, Arc::new(FakeShell::default()));
+    assert!(win.check(&Action::Add, &purple).is_err());
+}
+
+#[test]
+fn idle_lock_time_on_each_os() {
+    use crate::appliers::desktop::IdleLock;
+    let ten = item("look:idle-lock", Category::Look, json!({ "minutes": 10 }));
+    let never = item("look:idle-lock", Category::Look, json!({ "minutes": 0 }));
+
+    let kde = Arc::new(FakeShell::default());
+    kde.answer(
+        "kreadconfig6 --file kscreenlockerrc --group Daemon --key Timeout",
+        true,
+        "5\n",
+    );
+    let l = IdleLock::new(Os::Linux, kde.clone());
+    let before = l.capture(&ten).unwrap();
+    assert_eq!(before, json!({ "kdeAutolock": null, "kdeTimeout": "5" }));
+    l.apply(&ten).unwrap();
+    l.apply(&never).unwrap();
+    l.restore(&ten, &before).unwrap();
+    let writes: Vec<String> = kde
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("kwriteconfig6"))
+        .collect();
+    assert_eq!(
+        writes,
+        [
+            "kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock true",
+            "kwriteconfig6 --file kscreenlockerrc --group Daemon --key Timeout 10",
+            "kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock false",
+            "kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock --delete",
+            "kwriteconfig6 --file kscreenlockerrc --group Daemon --key Timeout 5",
+        ]
+    );
+
+    let gnome = Arc::new(FakeShell::default());
+    gnome
+        .missing
+        .lock()
+        .unwrap()
+        .push("plasma-apply-colorscheme".into());
+    IdleLock::new(Os::Linux, gnome.clone()).apply(&ten).unwrap();
+    assert!(gnome
+        .calls()
+        .contains(&"gsettings set org.gnome.desktop.session idle-delay 600".to_string()));
+
+    let mac = Arc::new(FakeShell::default());
+    IdleLock::new(Os::Macos, mac.clone()).apply(&ten).unwrap();
+    assert_eq!(
+        mac.calls(),
+        ["defaults -currentHost write com.apple.screensaver idleTime -int 600"]
+    );
+
+    let win = Arc::new(FakeShell::default());
+    win.answer(
+        "powercfg /query SCHEME_CURRENT SUB_VIDEO VIDEOIDLE",
+        true,
+        "    Current AC Power Setting Index: 0x0000012c\r\n    Current DC Power Setting Index: 0x000000b4\r\n",
+    );
+    let l = IdleLock::new(Os::Windows, win.clone());
+    let before = l.capture(&ten).unwrap();
+    assert_eq!(before, json!({ "acSecs": 300, "dcSecs": 180 }));
+    l.apply(&ten).unwrap();
+    l.restore(&ten, &before).unwrap();
+    let calls = win.calls();
+    assert!(calls
+        .contains(&"powercfg /setacvalueindex SCHEME_CURRENT SUB_VIDEO VIDEOIDLE 600".to_string()));
+    assert!(calls
+        .contains(&"powercfg /setdcvalueindex SCHEME_CURRENT SUB_VIDEO VIDEOIDLE 180".to_string()));
+}
