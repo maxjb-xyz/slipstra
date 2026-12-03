@@ -25,8 +25,8 @@ pub struct Handle {
     pub available: AtomicBool,
     /// When something was last copied here.
     last_local: AtomicU64,
-    /// The last entry from another computer put on this clipboard.
-    delivered: Mutex<String>,
+    /// When the last copy put on this clipboard from another computer was made.
+    delivered: AtomicU64,
     name: String,
     cache: PathBuf,
 }
@@ -39,7 +39,7 @@ impl Handle {
             rx: Mutex::new(Some(rx)),
             available: AtomicBool::new(false),
             last_local: AtomicU64::new(0),
-            delivered: Mutex::new(String::new()),
+            delivered: AtomicU64::new(0),
             name: host_name(),
             cache: data_dir.join("clipboard-images"),
         }
@@ -101,7 +101,81 @@ fn host_name() -> String {
         .unwrap_or_else(|| "a computer".into())
 }
 
-/// Start the watcher thread. Without a clipboard (a server, no display) it logs and stops.
+/// How long to wait before trying the clipboard again when it can't be opened.
+const RETRY: Duration = Duration::from_secs(10);
+/// Failed reads in a row (about 15 seconds) before the clipboard is opened again.
+const REOPEN_AFTER: u32 = 20;
+
+/// Open the clipboard, waiting until there is one. The agent can start before the desktop
+/// session (at login, as a service), so a missing display is retried rather than final.
+fn open_board() -> Box<dyn clip::Clipboard> {
+    let mut logged = false;
+    loop {
+        session_env();
+        match clip::system() {
+            Ok(b) => {
+                info!("watching the clipboard");
+                return b;
+            }
+            Err(e) => {
+                if !logged {
+                    info!(error = %e, "the clipboard isn't available yet; trying again");
+                    logged = true;
+                }
+                std::thread::sleep(RETRY);
+            }
+        }
+    }
+}
+
+/// On Linux the agent runs as a user service, which may have started before the desktop
+/// session told systemd its display. Take the display settings from systemd when missing.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn session_env() {
+    const KEYS: [&str; 4] = [
+        "WAYLAND_DISPLAY",
+        "DISPLAY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ];
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some() {
+        return;
+    }
+    let Ok(out) = std::process::Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .output()
+    else {
+        return;
+    };
+    for (key, value) in session_vars(&String::from_utf8_lossy(&out.stdout), &KEYS) {
+        if std::env::var_os(&key).is_none() {
+            // Only the clipboard thread reads these, and it is the one setting them.
+            std::env::set_var(key, value);
+        }
+    }
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn session_env() {}
+
+/// The `KEY=value` lines of `systemctl --user show-environment` for the given keys.
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+fn session_vars(output: &str, keys: &[&str]) -> Vec<(String, String)> {
+    output
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .filter(|(k, v)| keys.contains(k) && !v.is_empty())
+        .map(|(k, v)| {
+            (
+                k.to_string(),
+                v.trim_matches(|c| c == '\'' || c == '"').to_string(),
+            )
+        })
+        .collect()
+}
+
+/// Start the watcher thread. It waits for a clipboard if there isn't one yet (a session
+/// that hasn't started, a server without a display) and opens it again if it goes away.
 pub fn spawn(state: Arc<State>) {
     let Some(rx) = state
         .clip
@@ -116,14 +190,9 @@ pub fn spawn(state: Arc<State>) {
     let started = std::thread::Builder::new()
         .name("clipboard".into())
         .spawn(move || {
-            let mut board = match clip::system() {
-                Ok(b) => b,
-                Err(e) => {
-                    info!(error = %e, "clipboard history unavailable on this computer");
-                    return;
-                }
-            };
+            let mut board = open_board();
             state.clip.available.store(true, Ordering::Relaxed);
+            let mut failures = 0u32;
             loop {
                 match rx.recv_timeout(POLL) {
                     Ok(content) => {
@@ -137,11 +206,21 @@ pub fn spawn(state: Arc<State>) {
                 }
                 match board.changed() {
                     Ok(Some(copied)) if clip::keep(&copied) => {
+                        failures = 0;
                         rt.block_on(record(&state, copied.content));
                     }
                     Ok(Some(_)) => debug!("left a copy out of clipboard history"),
-                    Ok(None) => {}
-                    Err(e) => debug!(error = %e, "couldn't read the clipboard"),
+                    Ok(None) => failures = 0,
+                    Err(e) => {
+                        debug!(error = %e, "couldn't read the clipboard");
+                        failures += 1;
+                        if failures >= REOPEN_AFTER {
+                            state.clip.available.store(false, Ordering::Relaxed);
+                            board = open_board();
+                            state.clip.available.store(true, Ordering::Relaxed);
+                            failures = 0;
+                        }
+                    }
                 }
             }
         });
@@ -194,6 +273,7 @@ async fn record(state: &Arc<State>, content: Content) {
     }
     rt.wake.notify_one();
     state.clip.tidy(r.items());
+    state.touch();
 }
 
 async fn upload(state: &State, img: &Image) -> Result<String, String> {
@@ -236,36 +316,48 @@ pub async fn content(state: &State, entry: &Item) -> Result<Content, String> {
     Ok(Content::Image(Image { png, width, height }))
 }
 
-/// Put a fresh copy from another computer on this clipboard, once.
+/// Put fresh copies from other computers on this clipboard, each once and oldest first, so
+/// they also land in the system's clipboard history.
 pub fn deliver(state: &Arc<State>, items: &[Item]) {
     state.clip.tidy(items);
     if !clip::enabled(items) {
         return;
     }
-    let last = state.clip.last_local.load(Ordering::Relaxed);
-    let Some(entry) = clip::to_deliver(items, &state.ctx.device_id, last, now_millis()) else {
+    let after = state
+        .clip
+        .last_local
+        .load(Ordering::Relaxed)
+        .max(state.clip.delivered.load(Ordering::Relaxed));
+    let entries: Vec<Item> = clip::to_deliver(items, &state.ctx.device_id, after, now_millis())
+        .into_iter()
+        .cloned()
+        .collect();
+    let Some(newest) = entries.last() else {
         return;
     };
-    {
-        let mut delivered = state
-            .clip
-            .delivered
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        if *delivered == entry.id {
-            return;
-        }
-        *delivered = entry.id.clone();
+    let at = clip::copied_at(newest);
+    // Claim them before the (async) delivery, so a second sync doesn't put them twice.
+    if state.clip.delivered.fetch_max(at, Ordering::Relaxed) >= at {
+        return;
     }
-    let entry = entry.clone();
     let state = state.clone();
     tokio::spawn(async move {
-        let result = match content(&state, &entry).await {
-            Ok(c) => state.clip.set(c),
-            Err(e) => Err(e),
-        };
-        if let Err(e) = result {
-            debug!(error = %e, "couldn't deliver a copy");
+        for (n, entry) in entries.iter().enumerate() {
+            if n > 0 {
+                // Give clipboard managers a moment to record each one.
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            // Something was copied here meanwhile: keep it.
+            if state.clip.last_local.load(Ordering::Relaxed) >= clip::copied_at(entry) {
+                return;
+            }
+            let result = match content(&state, entry).await {
+                Ok(c) => state.clip.set(c),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = result {
+                debug!(error = %e, "couldn't deliver a copy");
+            }
         }
     });
 }
@@ -273,4 +365,31 @@ pub fn deliver(state: &Arc<State>, items: &[Item]) {
 /// Synced items that the apply engine doesn't handle.
 pub fn not_for_engine(item: &Item) -> bool {
     clip::is_clip(item) || item.id == clip::SETTING_ID
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_display_from_systemd() {
+        let out = "HOME=/home/max\nWAYLAND_DISPLAY=wayland-0\nDISPLAY=:1\nXDG_RUNTIME_DIR='/run/user/1000'\nDBUS_SESSION_BUS_ADDRESS=\n";
+        let got = session_vars(
+            out,
+            &[
+                "WAYLAND_DISPLAY",
+                "DISPLAY",
+                "XDG_RUNTIME_DIR",
+                "DBUS_SESSION_BUS_ADDRESS",
+            ],
+        );
+        assert_eq!(
+            got,
+            [
+                ("WAYLAND_DISPLAY".to_string(), "wayland-0".to_string()),
+                ("DISPLAY".to_string(), ":1".to_string()),
+                ("XDG_RUNTIME_DIR".to_string(), "/run/user/1000".to_string()),
+            ]
+        );
+    }
 }

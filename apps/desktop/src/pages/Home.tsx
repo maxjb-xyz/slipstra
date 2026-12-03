@@ -3,7 +3,7 @@ import { ArrowRight, ArrowRightLeft, History, Plus, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { type Page, type Shared, syncedIds } from "../App";
 import type { TimelineEntry } from "../types";
-import { Card, Empty, Icon, Stat, Tag, TopBar, when } from "../ui";
+import { Card, Empty, Icon, Stat, Tag, TopBar, useAgentChange, when } from "../ui";
 import { Conflicts, DeviceTable, PendingApprovals } from "./Devices";
 import { entryDetails, entryTitle, Source } from "./Timeline";
 
@@ -26,9 +26,10 @@ export function Home({
   }, []);
   useEffect(() => {
     load();
-    const id = setInterval(load, 5000);
+    const id = setInterval(load, 30000);
     return () => clearInterval(id);
   }, [load]);
+  useAgentChange(load);
 
   const undoable = entries.find((e) => e.kind === "applied" && !e.undoneBy);
   async function undo() {

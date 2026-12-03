@@ -267,25 +267,28 @@ pub fn prune(items: &[Item], now_millis: u64) -> Vec<Item> {
         .collect()
 }
 
-/// The newest entry from another computer that should go on this clipboard: copied within
-/// [`DELIVER_WITHIN_MILLIS`] and newer than anything copied here.
+/// Copies from other computers that should go on this clipboard, oldest first, so each one
+/// also lands in the system's clipboard history (Windows Win+V, KDE Klipper) and the newest
+/// ends up on the clipboard. Only copies made after `after` (the last copy made here or put
+/// here) and within [`DELIVER_WITHIN_MILLIS`] qualify, and none older than a copy made here.
 pub fn to_deliver<'a>(
     items: &'a [Item],
     this_device: &str,
-    last_local_copy: u64,
+    after: u64,
     now_millis: u64,
-) -> Option<&'a Item> {
-    let newest = *history(items).first()?;
-    let from = newest
-        .value
-        .get("from")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let at = copied_at(newest);
-    (from != this_device
-        && at > last_local_copy
-        && now_millis.saturating_sub(at) <= DELIVER_WITHIN_MILLIS)
-        .then_some(newest)
+) -> Vec<&'a Item> {
+    let mut out: Vec<&Item> = history(items)
+        .into_iter()
+        .take_while(|i| {
+            let from = i.value.get("from").and_then(Value::as_str).unwrap_or("");
+            let at = copied_at(i);
+            from != this_device
+                && at > after
+                && now_millis.saturating_sub(at) <= DELIVER_WITHIN_MILLIS
+        })
+        .collect();
+    out.reverse();
+    out
 }
 
 #[cfg(test)]
@@ -374,15 +377,36 @@ mod tests {
         let mine = entry("mine", "laptop", "Laptop", NOW - 5000);
         let theirs = entry("theirs", "desktop", "Desktop", NOW - 1000);
         let items = vec![mine.clone(), theirs.clone()];
+        let ids = |v: Vec<&Item>| v.into_iter().map(|i| i.id.clone()).collect::<Vec<_>>();
         assert_eq!(
-            to_deliver(&items, "laptop", NOW - 5000, NOW).map(|i| &i.id),
-            Some(&theirs.id)
+            ids(to_deliver(&items, "laptop", NOW - 5000, NOW)),
+            vec![theirs.id]
         );
         // Copied here after it arrived: leave the clipboard alone.
-        assert!(to_deliver(&items, "laptop", NOW - 500, NOW).is_none());
+        assert!(to_deliver(&items, "laptop", NOW - 500, NOW).is_empty());
         // Too old.
-        assert!(to_deliver(&items, "laptop", 0, NOW + DELIVER_WITHIN_MILLIS + 1).is_none());
-        // Our own copy.
-        assert!(to_deliver(&items, "desktop", 0, NOW).is_none());
+        assert!(to_deliver(&items, "laptop", 0, NOW + DELIVER_WITHIN_MILLIS + 1).is_empty());
+        // Our own copy is the newest.
+        assert!(to_deliver(&items, "desktop", 0, NOW).is_empty());
+    }
+
+    #[test]
+    fn delivers_every_new_copy_oldest_first() {
+        let mine = entry("mine", "laptop", "Laptop", NOW - 9000);
+        let first = entry("first", "desktop", "Desktop", NOW - 3000);
+        let second = entry("second", "phone", "Phone", NOW - 2000);
+        let items = vec![second.clone(), mine, first.clone()];
+        let got: Vec<_> = to_deliver(&items, "laptop", 0, NOW)
+            .into_iter()
+            .map(|i| i.id.clone())
+            .collect();
+        // Stops at the copy made here.
+        assert_eq!(got, [first.id.clone(), second.id.clone()]);
+        // Already put here up to `first`.
+        let got: Vec<_> = to_deliver(&items, "laptop", copied_at(&first), NOW)
+            .into_iter()
+            .map(|i| i.id.clone())
+            .collect();
+        assert_eq!(got, [second.id]);
     }
 }

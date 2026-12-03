@@ -66,7 +66,8 @@ pub fn builtin(
         Box::new(
             package::Packages::new(os, shell, catalog)
                 .with_helper(helper)
-                .with_data_dir(Some(data_dir.to_path_buf())),
+                .with_data_dir(Some(data_dir.to_path_buf()))
+                .with_home(crate::paths::home()),
         ),
     ]
 }

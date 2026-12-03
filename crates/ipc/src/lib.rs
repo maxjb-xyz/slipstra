@@ -14,6 +14,11 @@ pub mod transport;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     Ping,
+    /// Wait until something the app shows has changed since `since` (a counter from an
+    /// earlier answer, 0 at first), or up to about 25 seconds. Answers `Changed`.
+    WaitForChange {
+        since: u64,
+    },
     Status,
     Scan,
     /// Dry run: what applying these items would change here.
@@ -141,6 +146,9 @@ pub enum Request {
 pub enum Response {
     Pong {
         version: String,
+    },
+    Changed {
+        seq: u64,
     },
     Status {
         sync: SyncState,

@@ -360,3 +360,39 @@ export function dayLabel(millis: number, now = new Date()): string {
 export function timeOnly(millis: number): string {
   return new Date(millis).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
+
+/* The agent tells the app when something changed, so pages update right away instead of
+   waiting for their next poll. One long-poll is shared by every page. */
+const changeListeners = new Set<() => void>();
+let watching = false;
+
+async function watchAgent() {
+  let since = 0;
+  while (changeListeners.size > 0) {
+    try {
+      const seq = await invoke<number>("wait_for_change", { since });
+      if (seq !== since) {
+        since = seq;
+        for (const fn of changeListeners) fn();
+      }
+    } catch {
+      // The agent is restarting or too old to answer; the pages' slow polls cover it.
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+  watching = false;
+}
+
+/** Call `fn` whenever the agent reports a change (a login approved, a sync, a Move step). */
+export function useAgentChange(fn: () => void) {
+  useEffect(() => {
+    changeListeners.add(fn);
+    if (!watching) {
+      watching = true;
+      void watchAgent();
+    }
+    return () => {
+      changeListeners.delete(fn);
+    };
+  }, [fn]);
+}
