@@ -12,7 +12,12 @@ use slipstra_apply::appliers::package::valid_system_package;
 
 /// `action` is `install` or `remove`, `manager` is `apt`, `pacman` or `snap`. Or `setup
 /// flatpak`, which ignores `app_id`.
-pub fn run(action: &str, manager: &str, app_id: &str) -> Result<()> {
+pub fn run(
+    action: &str,
+    manager: &str,
+    app_id: &str,
+    data_dir: Option<&std::path::Path>,
+) -> Result<()> {
     #[cfg(unix)]
     {
         let uid = std::process::Command::new("id").arg("-u").output()?;
@@ -26,7 +31,16 @@ pub fn run(action: &str, manager: &str, app_id: &str) -> Result<()> {
     if manager == "chrome" && matches!(action, "add-extension" | "remove-extension") {
         return chrome_extension(action == "add-extension", app_id);
     }
-    let catalog = slipstra_catalog::builtin();
+    // Built-in apps first; then the generated catalog, trusted only for its signature since
+    // the person can write to the data folder.
+    let mut catalog = slipstra_catalog::builtin();
+    if !catalog.contains_key(app_id) {
+        if let (Some(dir), Some(key)) = (data_dir, slipstra_catalog::remote::signing_key()) {
+            if let Some(g) = slipstra_catalog::remote::load_cached(dir, &key) {
+                catalog = slipstra_catalog::remote::merge(catalog, &g);
+            }
+        }
+    }
     let app = catalog
         .get(app_id)
         .with_context(|| format!("{app_id} isn't in the app catalog"))?;

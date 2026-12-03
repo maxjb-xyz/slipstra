@@ -356,6 +356,18 @@ async fn brief_mark(id: Option<String>, done: bool) -> Result<(), String> {
     ask(Request::BriefMark { id, done }).await.map(drop)
 }
 
+/// The person checked a generated catalog match: install it on this computer.
+#[tauri::command]
+async fn confirm_match(app: String, manager: String, package: String) -> Result<(), String> {
+    ask(Request::ConfirmMatch {
+        app,
+        manager,
+        package,
+    })
+    .await
+    .map(drop)
+}
+
 #[tauri::command]
 async fn agent_status() -> String {
     status_text().await
@@ -421,6 +433,7 @@ pub fn run() {
             move_brief,
             brief_act,
             brief_mark,
+            confirm_match,
             update_status,
             check_for_update,
             restart_to_update

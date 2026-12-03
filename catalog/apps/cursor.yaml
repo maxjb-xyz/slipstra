@@ -2,8 +2,9 @@ id: cursor
 name: Cursor
 packages:
   winget: Anysphere.Cursor
-  brew_cask: cursor
+  brew_cask: grok-build-app # was `cursor`; the app is now Grok Build.app
   aur: cursor-bin
+bundles: ["Grok Build.app", "Cursor.app"]
 configs:
   - file: settings.json
     windows: AppData/Roaming/Cursor/User/settings.json

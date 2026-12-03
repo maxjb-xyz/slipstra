@@ -128,12 +128,32 @@ fn item(id: String, category: Category, scope: Scope, value: Value) -> Item {
     }
 }
 
+/// The catalog app an installed app is: by the `.app` bundle a Homebrew cask installs, by
+/// the Flatpak id its launcher is named after, and otherwise by name.
+pub fn find_installed<'a>(
+    catalog: &'a BTreeMap<String, CatalogApp>,
+    found: &crate::FoundApp,
+) -> Option<&'a CatalogApp> {
+    let file = std::path::Path::new(&found.source)
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let exact = if file.ends_with(".app") {
+        slipstra_catalog::find_by_bundle(catalog, &file)
+    } else if let Some(id) = file.strip_suffix(".desktop") {
+        slipstra_catalog::find_by_flatpak(catalog, id)
+    } else {
+        None
+    };
+    exact.or_else(|| slipstra_catalog::find_by_name(catalog, &found.name))
+}
+
 /// Everything from `report` that can be synced, grouped and sorted for display.
 pub fn candidates(report: &ScanReport, catalog: &BTreeMap<String, CatalogApp>) -> Vec<Candidate> {
     let mut apps: BTreeMap<String, Candidate> = BTreeMap::new();
     let mut found_apps: BTreeMap<&str, &CatalogApp> = BTreeMap::new();
     for found in &report.apps {
-        let Some(app) = slipstra_catalog::find_by_name(catalog, &found.name) else {
+        let Some(app) = find_installed(catalog, found) else {
             continue;
         };
         found_apps.insert(&app.id, app);
@@ -776,6 +796,61 @@ mod tests {
     use super::*;
     use crate::browsers::{BrowserProfile, Extension};
     use crate::{dev::DevSetup, look::Look, FoundApp};
+
+    fn generated(id: &str, name: &str, yaml_packages: &str, bundle: &str) -> CatalogApp {
+        let mut app = slipstra_catalog::parse(
+            &format!("{id}.yaml"),
+            &format!("id: {id}\nname: {name}\npackages:\n{yaml_packages}"),
+        )
+        .unwrap();
+        app.generated = true;
+        if !bundle.is_empty() {
+            app.bundles = vec![bundle.into()];
+        }
+        app
+    }
+
+    #[test]
+    fn finds_generated_apps_by_bundle_flatpak_id_and_unique_name() {
+        let mut catalog = slipstra_catalog::builtin();
+        for app in [
+            generated(
+                "lens",
+                "Lens",
+                "  brew_cask: lens\n  flatpak: dev.k8slens.OpenLens\n",
+                "Lens.app",
+            ),
+            generated("notes-a", "Notes", "  winget: A.Notes\n", ""),
+            generated("notes-b", "Notes", "  winget: B.Notes\n", ""),
+        ] {
+            catalog.insert(app.id.clone(), app);
+        }
+        let at = |name: &str, source: &str| {
+            let f = FoundApp {
+                name: name.into(),
+                version: None,
+                source: source.into(),
+            };
+            find_installed(&catalog, &f).map(|a| a.id.clone())
+        };
+        assert_eq!(
+            at("Whatever", "/Applications/Lens.app").as_deref(),
+            Some("lens")
+        );
+        assert_eq!(
+            at(
+                "OpenLens",
+                "/var/lib/flatpak/exports/share/applications/dev.k8slens.OpenLens.desktop"
+            )
+            .as_deref(),
+            Some("lens")
+        );
+        assert_eq!(at("Lens", r"HKLM\Software\X").as_deref(), Some("lens"));
+        // Two generated apps called Notes: neither is guessed.
+        assert_eq!(at("Notes", ""), None);
+        // Hand-written apps still match by name first.
+        assert_eq!(at("Visual Studio Code", "").as_deref(), Some("vscode"));
+    }
 
     fn found(name: &str) -> FoundApp {
         FoundApp {

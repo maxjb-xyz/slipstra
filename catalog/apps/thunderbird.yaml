@@ -4,5 +4,5 @@ aliases: ["Mozilla Thunderbird"]
 packages:
   winget: Mozilla.Thunderbird
   brew_cask: thunderbird
-  flatpak: org.mozilla.Thunderbird
+  flatpak: org.mozilla.thunderbird
 sign_in: Add your email accounts

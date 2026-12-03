@@ -1,0 +1,6 @@
+{
+  "$comment": "Fixes for the generated app catalog (apps/api/src/catalog). Packages are written source:id, e.g. winget:Mozilla.Firefox. never_match: pairs that are not the same app. exclude: packages never offered. same_app: packages that are one app whatever the matcher thinks. Hand-written apps in catalog/apps always win over generated ones in the agent, so this file is only for apps nobody has written by hand.",
+  "never_match": [],
+  "exclude": [],
+  "same_app": []
+}

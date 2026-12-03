@@ -3,5 +3,5 @@ name: PowerShell
 commands: [pwsh]
 packages:
   winget: Microsoft.PowerShell
-  brew_cask: powershell
+  brew: powershell # the cask became a formula
   aur: powershell-bin

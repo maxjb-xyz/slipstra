@@ -205,7 +205,7 @@ pub fn tasks(state: &State) -> Vec<Task> {
         (entry, t.applied().unwrap_or_default())
     };
     let mut out = match entry {
-        Some(e) => from_move(state.ctx.os, &e, &slipstra_catalog::builtin()),
+        Some(e) => from_move(state.ctx.os, &e, &slipstra_catalog::current()),
         None => vec![],
     };
     out.extend(browser_task(state, &applied));
@@ -228,7 +228,7 @@ pub async fn overview(state: &Arc<State>) -> Value {
 pub async fn act(state: &Arc<State>, id: &str) -> Result<(), String> {
     let os = state.ctx.os;
     if let Some(app) = id.strip_prefix("sign_in:") {
-        let catalog = slipstra_catalog::builtin();
+        let catalog = slipstra_catalog::current();
         let app = catalog
             .get(app)
             .ok_or_else(|| format!("{app} isn't in the app catalog"))?

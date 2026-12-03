@@ -6,6 +6,11 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub mod games;
+pub mod remote;
+
+/// At or above this confidence a generated match installs without asking; below it, the
+/// person has to say it's the right app first. Hand-written apps are always sure.
+pub const CONFIDENT: u8 = 80;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,9 +110,47 @@ pub struct CatalogApp {
     /// Sign-ins never travel; the post-Move brief lists these with a button to open the app.
     #[serde(default)]
     pub sign_in: Option<String>,
+    /// macOS `.app` bundle names that show the app is installed, e.g. "Firefox.app".
+    #[serde(default)]
+    pub bundles: Vec<String>,
+    /// The app's website, shown when someone checks a generated match.
+    #[serde(default)]
+    pub homepage: Option<String>,
+    /// For apps from the generated catalog: how sure the matcher is of each package, in
+    /// percent, by package key (`winget`, `flatpak`, ...). Missing means sure, as for
+    /// hand-written apps.
+    #[serde(skip)]
+    pub confidence: BTreeMap<String, u8>,
+    /// Whether the app comes from the generated catalog rather than `catalog/apps`.
+    #[serde(skip)]
+    pub generated: bool,
 }
 
 impl CatalogApp {
+    /// Whether the package under `key` (`winget`, `brew_cask`, ...) can be installed without
+    /// the person checking the match first.
+    pub fn confident(&self, key: &str) -> bool {
+        self.confidence.get(key).map_or(true, |c| *c >= CONFIDENT)
+    }
+
+    /// The package for each package key that has one.
+    pub fn package_list(&self) -> Vec<(&'static str, &str)> {
+        let p = &self.packages;
+        [
+            ("winget", &p.winget),
+            ("brew", &p.brew),
+            ("brew_cask", &p.brew_cask),
+            ("flatpak", &p.flatpak),
+            ("apt", &p.apt),
+            ("snap", &p.snap),
+            ("pacman", &p.pacman),
+            ("aur", &p.aur),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| v.as_deref().map(|v| (k, v)))
+        .collect()
+    }
+
     /// Whether the app has a package Slipstra can install on `os`. On Linux, any of the
     /// package managers counts; which one this computer has is decided when installing.
     pub fn installable_on(&self, os: slipstra_core::Os) -> bool {
@@ -215,7 +258,9 @@ pub fn find_by_command<'a>(
         .find(|app| app.commands.iter().any(|c| c == command))
 }
 
-/// Find the catalog app for a name from an installed-app list.
+/// Find the catalog app for a name from an installed-app list. Hand-written apps match
+/// first. A generated app matches only when no other generated app has that name too, and
+/// only by a name of at least three letters: generic names like "Notes" belong to many apps.
 pub fn find_by_name<'a>(
     catalog: &'a BTreeMap<String, CatalogApp>,
     installed_name: &str,
@@ -224,11 +269,52 @@ pub fn find_by_name<'a>(
     if wanted.is_empty() {
         return None;
     }
-    catalog.values().find(|app| {
+    let named = |app: &&CatalogApp| {
         std::iter::once(&app.name)
             .chain(&app.aliases)
             .any(|n| normalize(n) == wanted)
-    })
+    };
+    if let Some(app) = catalog.values().filter(|a| !a.generated).find(named) {
+        return Some(app);
+    }
+    if wanted.len() < 3 {
+        return None;
+    }
+    let mut generated = catalog.values().filter(|a| a.generated).filter(named);
+    match (generated.next(), generated.next()) {
+        (Some(app), None) => Some(app),
+        _ => None,
+    }
+}
+
+/// The catalog app that installed a macOS bundle, by its `.app` name ("Firefox.app").
+pub fn find_by_bundle<'a>(
+    catalog: &'a BTreeMap<String, CatalogApp>,
+    bundle: &str,
+) -> Option<&'a CatalogApp> {
+    let mut found = catalog
+        .values()
+        .filter(|a| a.bundles.iter().any(|b| b == bundle));
+    match (found.next(), found.next()) {
+        (Some(app), None) => Some(app),
+        _ => None,
+    }
+}
+
+/// The catalog app a Flatpak id belongs to.
+pub fn find_by_flatpak<'a>(
+    catalog: &'a BTreeMap<String, CatalogApp>,
+    flatpak_id: &str,
+) -> Option<&'a CatalogApp> {
+    catalog
+        .values()
+        .find(|a| a.packages.flatpak.as_deref() == Some(flatpak_id))
+}
+
+/// The catalog in use: the built-in apps, plus the generated catalog once the agent has a
+/// verified copy (see [`remote`]).
+pub fn current() -> BTreeMap<String, CatalogApp> {
+    remote::current()
 }
 
 /// The catalog built into this binary from `catalog/apps` at compile time.

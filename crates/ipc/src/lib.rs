@@ -127,6 +127,13 @@ pub enum Request {
         #[serde(default)]
         choose: Vec<(String, String)>,
     },
+    /// The person checked a generated catalog match (that `package` under `manager`, e.g.
+    /// `winget`, is the app `app`): it installs on this computer from now on.
+    ConfirmMatch {
+        app: String,
+        manager: String,
+        package: String,
+    },
     /// Settle a conflict on every computer: keep what won, or use the other version.
     ResolveConflict {
         id: String,

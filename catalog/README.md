@@ -1,5 +1,7 @@
 # App catalog
 
+Slipstra knows thousands of apps from the generated catalog, built from the public package indexes with `pnpm --filter @slipstra/api catalog publish` (see `docs/adr/0012-generated-app-catalog.md`). The hand-written apps here always win over generated ones: add one when an app needs alternatives, settings files or commands, or when the generated match is wrong. `match-overrides.json` fixes the matcher itself.
+
 One YAML file per app in `apps/`, mapping a single app identity to its package on each OS. This is plain data so mappings can be added through pull requests; `crates/catalog` validates every file in CI.
 
 ```yaml
@@ -11,7 +13,7 @@ packages:
   flatpak: com.visualstudio.code
 ```
 
-Supported package keys: `winget`, `brew`, `brew_cask`, `flatpak`, `apt`, `snap`. On Linux, Flatpak is used first; `apt` and `snap` install through the elevated helper, which asks for the person's password. Apps with no package on an OS are offered as a manual choice during Move.
+Supported package keys: `winget`, `brew`, `brew_cask`, `flatpak`, `apt`, `snap`, `pacman`, `aur`. Optional `bundles` lists the macOS `.app` names that show the app is installed, and `homepage` its website. On Linux, Flatpak is used first; `apt` and `snap` install through the elevated helper, which asks for the person's password. Apps with no package on an OS are offered as a manual choice during Move.
 
 Two optional keys carry an app across systems:
 

@@ -3,5 +3,5 @@ name: PyCharm Community Edition
 aliases: ["PyCharm CE"]
 packages:
   winget: JetBrains.PyCharm.Community
-  brew_cask: pycharm-ce
+  brew_cask: pycharm # pycharm-ce is deprecated; JetBrains merged the editions
   flatpak: com.jetbrains.PyCharm-Community

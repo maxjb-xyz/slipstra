@@ -29,6 +29,14 @@ pub struct RemoteDevice {
     pub wrapped_key: Option<String>,
 }
 
+/// The generated app catalog as the API served it, not yet verified.
+#[derive(Debug, Clone)]
+pub struct AppCatalog {
+    pub bytes: Vec<u8>,
+    pub signature: String,
+    pub etag: Option<String>,
+}
+
 pub struct Api {
     base: String,
     http: reqwest::Client,
@@ -178,6 +186,48 @@ impl Api {
             )
             .await?;
         Ok(())
+    }
+
+    /// The generated app catalog and its signature, or `None` when it hasn't changed since
+    /// `etag` or the API has none yet. The caller checks the signature.
+    pub async fn app_catalog(&self, etag: Option<&str>) -> Result<Option<AppCatalog>> {
+        let mut req = self
+            .http
+            .get(self.url("/v1/catalog/apps"))
+            .timeout(std::time::Duration::from_secs(120));
+        if let Some(etag) = etag {
+            req = req.header("If-None-Match", etag);
+        }
+        let res = req
+            .send()
+            .await
+            .map_err(|e| AccountError::Network(e.to_string()))?;
+        match res.status().as_u16() {
+            304 | 404 => return Ok(None),
+            s if !(200..300).contains(&s) => {
+                return Err(AccountError::Server(format!("catalog: HTTP {s}")))
+            }
+            _ => {}
+        }
+        let header = |name: &str| {
+            res.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        let signature = header("x-slipstra-signature")
+            .ok_or_else(|| AccountError::Server("the catalog came without a signature".into()))?;
+        let etag = header("etag");
+        let bytes = res
+            .bytes()
+            .await
+            .map_err(|e| AccountError::Network(e.to_string()))?
+            .to_vec();
+        Ok(Some(AppCatalog {
+            bytes,
+            signature,
+            etag,
+        }))
     }
 
     pub async fn get_blob(&self, token: &str, kind: &str, id: &str) -> Result<Vec<u8>> {
