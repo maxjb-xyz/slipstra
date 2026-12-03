@@ -44,10 +44,7 @@ async fn check(state: &Arc<State>) {
     if saves.is_empty() {
         return;
     }
-    let applied = {
-        let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
-        engine.timeline().applied().unwrap_or_default()
-    };
+    let applied = state.timeline.applied().unwrap_or_default();
     let games = slipstra_catalog::games::builtin();
     let Some(home) = slipstra_apply::paths::home() else {
         return;

@@ -10,6 +10,13 @@
 //!   consistently, so it isn't set there yet.
 //! - `look:idle-lock`, value `{ "minutes": 5 }` (0 for never): the screen saver on macOS,
 //!   the screen lock on KDE Plasma and GNOME, the display timeout on Windows.
+//! - A Mac wallpaper also carries `mac`, its exact choice from the wallpaper store
+//!   ([`slipstra_scan::mac_wallpaper`]): another Mac shows the same moving (aerial) or
+//!   Dynamic Desktop wallpaper, and other OSes get the still picture. A moving wallpaper
+//!   with no still picture is scoped to macOS.
+//! - `look:screensaver`, scoped to one OS: the Mac's screen saver choice (or its module on
+//!   macOS 13 and earlier), or a Windows `.scr` from System32 with its timeout. Linux
+//!   desktops have no screen savers to carry.
 //!
 //! Removing an item leaves the look as it is; undo puts back what was there before.
 
@@ -20,6 +27,7 @@ use serde_json::{json, Value};
 use slipstra_core::plan::Action;
 use slipstra_core::{Category, Item, Os};
 use slipstra_scan::look::{accent, parse_file_url, parse_plasma_wallpaper, parse_powercfg_ac};
+use slipstra_scan::mac_wallpaper::MacChoice;
 
 use super::file::{write_atomic, FileApplier};
 use super::look::{kde_read, kde_write, linux_desktop, Desktop};
@@ -30,6 +38,7 @@ use crate::{failed, Applier, Result};
 pub const WALLPAPER_ID: &str = "look:wallpaper";
 pub const ACCENT_ID: &str = "look:accent-color";
 pub const IDLE_ID: &str = "look:idle-lock";
+pub const SCREENSAVER_ID: &str = "look:screensaver";
 
 const GNOME_BG: &str = "org.gnome.desktop.background";
 const GNOME_UI: &str = "org.gnome.desktop.interface";
@@ -87,6 +96,20 @@ impl Wallpaper {
     fn target(&self, item: &Item) -> Result<PathBuf> {
         let rel = format!("Pictures/Slipstra/{}", Self::file(item)?);
         self.files.resolve(&rel).map_err(failed)
+    }
+
+    /// The exact Mac choice, on a Mac that has every file it needs (a Dynamic Desktop
+    /// from a newer macOS may not be here; aerials are downloaded by macOS itself).
+    fn mac_choice(&self, item: &Item) -> Option<MacChoice> {
+        if self.os != Os::Macos {
+            return None;
+        }
+        let choice: MacChoice = serde_json::from_value(item.value.get("mac")?.clone()).ok()?;
+        choice
+            .files
+            .iter()
+            .all(|f| Path::new(f).is_file())
+            .then_some(choice)
     }
 
     /// Where the current wallpaper picture is, if it's a picture file.
@@ -209,8 +232,11 @@ impl Applier for Wallpaper {
     }
 
     fn check(&self, action: &Action, item: &Item) -> std::result::Result<(), String> {
-        if *action == Action::Remove {
+        if *action == Action::Remove || self.mac_choice(item).is_some() {
             return Ok(());
+        }
+        if item.value.get("file").is_none() && item.value.get("mac").is_some() {
+            return Err("this Mac doesn't have that wallpaper (it may need a newer macOS)".into());
         }
         self.target(item).map_err(|e| e.to_string())?;
         if self.os == Os::Linux && linux_desktop(self.shell.as_ref()).is_none() {
@@ -220,10 +246,17 @@ impl Applier for Wallpaper {
     }
 
     fn capture(&self, _item: &Item) -> Result<Value> {
-        Ok(json!({ "path": self.current() }))
+        let mut before = json!({ "path": self.current() });
+        if self.os == Os::Macos {
+            before["macStore"] = mac_store_snapshot(&self.files);
+        }
+        Ok(before)
     }
 
     fn apply(&self, item: &Item) -> Result<()> {
+        if let Some(choice) = self.mac_choice(item) {
+            return set_mac_choice(&self.files, self.shell.as_ref(), "Desktop", &choice);
+        }
         let bytes = self.files.content(item).map_err(failed)?;
         let path = self.target(item)?;
         write_atomic(&path, &bytes)?;
@@ -235,6 +268,9 @@ impl Applier for Wallpaper {
     }
 
     fn restore(&self, _item: &Item, before: &Value) -> Result<()> {
+        if let Some(store) = before.get("macStore").filter(|v| !v.is_null()) {
+            return restore_mac_store(&self.files, self.shell.as_ref(), store);
+        }
         match before.get("path").and_then(Value::as_str) {
             Some(p) if Path::new(p).is_file() => self.set(Path::new(p)),
             _ => Ok(()),
@@ -620,5 +656,286 @@ impl Applier for IdleLock {
             return self.set_windows(ac, dc);
         }
         Ok(())
+    }
+}
+
+// ---- The Mac wallpaper store ------------------------------------------------------------
+
+/// The wallpaper store as it is, base64, for undo; null when there's none.
+fn mac_store_snapshot(files: &FileApplier) -> Value {
+    use base64::Engine as _;
+    files
+        .resolve(MAC_WALLPAPER_INDEX)
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .map(|b| Value::String(base64::engine::general_purpose::STANDARD.encode(b)))
+        .unwrap_or(Value::Null)
+}
+
+/// Write `choice` for `part` (`Desktop` or `Idle`) into the store and have macOS reload it.
+fn set_mac_choice(
+    files: &FileApplier,
+    shell: &dyn Shell,
+    part: &str,
+    choice: &MacChoice,
+) -> Result<()> {
+    let path = files.resolve(MAC_WALLPAPER_INDEX).map_err(failed)?;
+    let before = std::fs::read(&path).ok();
+    let after = slipstra_scan::mac_wallpaper::set_choice(before.as_deref(), part, choice)
+        .map_err(failed)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    write_atomic(&path, &after)?;
+    reload_wallpaper(shell);
+    Ok(())
+}
+
+fn restore_mac_store(files: &FileApplier, shell: &dyn Shell, store: &Value) -> Result<()> {
+    use base64::Engine as _;
+    let Some(b64) = store.as_str() else {
+        return Ok(());
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|e| failed(format!("bad wallpaper snapshot: {e}")))?;
+    let path = files.resolve(MAC_WALLPAPER_INDEX).map_err(failed)?;
+    write_atomic(&path, &bytes)?;
+    reload_wallpaper(shell);
+    Ok(())
+}
+
+/// The wallpaper agent reads the store when it starts; macOS starts it again at once.
+fn reload_wallpaper(shell: &dyn Shell) {
+    let _ = shell.run("killall", &["WallpaperAgent"]);
+}
+
+// ---------------------------------------------------------------------------------------
+
+/// The screen saver, on computers with the same OS as the one it came from.
+pub struct ScreenSaver {
+    os: Os,
+    shell: Arc<dyn Shell>,
+    files: FileApplier,
+    /// Where Windows keeps its screen savers.
+    system32: PathBuf,
+}
+
+const WIN_DESKTOP: &str = r"HKCU\Control Panel\Desktop";
+
+impl ScreenSaver {
+    pub fn new(os: Os, shell: Arc<dyn Shell>, files: FileApplier) -> Self {
+        let windir = std::env::var_os("SystemRoot")
+            .or_else(|| std::env::var_os("windir"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        Self {
+            os,
+            shell,
+            files,
+            system32: windir.join("System32"),
+        }
+    }
+
+    pub fn with_system32(mut self, dir: PathBuf) -> Self {
+        self.system32 = dir;
+        self
+    }
+
+    fn saver(item: &Item) -> std::result::Result<slipstra_scan::look::ScreenSaver, String> {
+        serde_json::from_value(Value::Object(item.value.clone()))
+            .map_err(|e| format!("the screen saver isn't readable: {e}"))
+    }
+
+    fn windows_file(&self, file: &str) -> std::result::Result<PathBuf, String> {
+        let ok = file.to_ascii_lowercase().ends_with(".scr") && !file.contains(['/', '\\', ':']);
+        if !ok {
+            return Err(format!("{file} isn't a screen saver"));
+        }
+        let path = self.system32.join(file);
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(format!(
+                "this computer doesn't have the {file} screen saver"
+            ))
+        }
+    }
+
+    fn reg_set(&self, name: &str, value: &str) -> Result<()> {
+        self.shell
+            .run_ok(
+                "reg",
+                &[
+                    "add",
+                    WIN_DESKTOP,
+                    "/v",
+                    name,
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    value,
+                    "/f",
+                ],
+            )
+            .map(drop)
+    }
+
+    fn reg_get(&self, name: &str) -> Option<String> {
+        let out = self
+            .shell
+            .run_ok("reg", &["query", WIN_DESKTOP, "/v", name])
+            .ok()?;
+        parse_reg_sz(&out)
+    }
+
+    fn set_windows(&self, file_path: &str, active: bool, secure: bool, timeout: u32) -> Result<()> {
+        self.reg_set("SCRNSAVE.EXE", file_path)?;
+        self.reg_set("ScreenSaveActive", if active { "1" } else { "0" })?;
+        self.reg_set("ScreenSaverIsSecure", if secure { "1" } else { "0" })?;
+        self.reg_set("ScreenSaveTimeOut", &timeout.to_string())?;
+        let _ = self.shell.run(
+            "rundll32.exe",
+            &["user32.dll,UpdatePerUserSystemParameters"],
+        );
+        Ok(())
+    }
+}
+
+impl Applier for ScreenSaver {
+    fn name(&self) -> &'static str {
+        "screen saver"
+    }
+
+    fn handles(&self, item: &Item) -> bool {
+        item.category == Category::Look && item.id == SCREENSAVER_ID
+    }
+
+    fn describe(&self, action: &Action, item: &Item) -> String {
+        let name = str_field(item, "name").unwrap_or("the screen saver");
+        match action {
+            Action::Remove => "stop syncing the screen saver (left as it is)".into(),
+            _ => format!("set the screen saver to {name}"),
+        }
+    }
+
+    fn check(&self, action: &Action, item: &Item) -> std::result::Result<(), String> {
+        if *action == Action::Remove {
+            return Ok(());
+        }
+        let saver = Self::saver(item)?;
+        match self.os {
+            Os::Macos if saver.mac.is_some() => Ok(()),
+            Os::Macos => match &saver.mac_module {
+                Some(m) if Path::new(&m.path).exists() => Ok(()),
+                Some(m) => Err(format!("this Mac doesn't have the {} screen saver", m.name)),
+                None => Err("this screen saver is from another kind of computer".into()),
+            },
+            Os::Windows => match &saver.windows {
+                Some(w) => self.windows_file(&w.file).map(drop),
+                None => Err("this screen saver is from another kind of computer".into()),
+            },
+            Os::Linux => Err("Linux desktops have no screen savers to set".into()),
+        }
+    }
+
+    fn capture(&self, _item: &Item) -> Result<Value> {
+        Ok(match self.os {
+            Os::Macos => json!({
+                "macStore": mac_store_snapshot(&self.files),
+                "moduleDict": self.shell
+                    .run_ok("defaults", &["-currentHost", "export", "com.apple.screensaver", "-"])
+                    .ok(),
+            }),
+            Os::Windows => json!({
+                "file": self.reg_get("SCRNSAVE.EXE"),
+                "active": self.reg_get("ScreenSaveActive"),
+                "secure": self.reg_get("ScreenSaverIsSecure"),
+                "timeout": self.reg_get("ScreenSaveTimeOut"),
+            }),
+            Os::Linux => Value::Null,
+        })
+    }
+
+    fn apply(&self, item: &Item) -> Result<()> {
+        self.check(&Action::Add, item).map_err(failed)?;
+        let saver = Self::saver(item).map_err(failed)?;
+        match (self.os, &saver.mac, &saver.mac_module, &saver.windows) {
+            (Os::Macos, Some(choice), _, _) => {
+                set_mac_choice(&self.files, self.shell.as_ref(), "Idle", choice)
+            }
+            (Os::Macos, None, Some(m), _) => self
+                .shell
+                .run_ok(
+                    "defaults",
+                    &[
+                        "-currentHost",
+                        "write",
+                        "com.apple.screensaver",
+                        "moduleDict",
+                        "-dict",
+                        "moduleName",
+                        &m.name,
+                        "path",
+                        &m.path,
+                        "type",
+                        "0",
+                    ],
+                )
+                .map(drop),
+            (Os::Windows, _, _, Some(w)) => {
+                let path = self.windows_file(&w.file).map_err(failed)?;
+                self.set_windows(&path.to_string_lossy(), w.active, w.secure, w.timeout_secs)
+            }
+            _ => Err(failed("this screen saver can't be set here")),
+        }
+    }
+
+    fn remove(&self, _item: &Item) -> Result<()> {
+        Ok(())
+    }
+
+    fn restore(&self, _item: &Item, before: &Value) -> Result<()> {
+        match self.os {
+            Os::Macos => {
+                if let Some(store) = before.get("macStore").filter(|v| !v.is_null()) {
+                    restore_mac_store(&self.files, self.shell.as_ref(), store)?;
+                }
+                if let Some(plist) = before.get("moduleDict").and_then(Value::as_str) {
+                    let tmp = std::env::temp_dir().join("slipstra-screensaver.plist");
+                    std::fs::write(&tmp, plist)?;
+                    let _ = self.shell.run(
+                        "defaults",
+                        &[
+                            "-currentHost",
+                            "import",
+                            "com.apple.screensaver",
+                            &tmp.to_string_lossy(),
+                        ],
+                    );
+                    let _ = std::fs::remove_file(tmp);
+                }
+                Ok(())
+            }
+            Os::Windows => {
+                let get = |k: &str| before.get(k).and_then(Value::as_str);
+                match get("file") {
+                    Some(file) => self.set_windows(
+                        file,
+                        get("active") == Some("1"),
+                        get("secure") == Some("1"),
+                        get("timeout").and_then(|t| t.parse().ok()).unwrap_or(600),
+                    ),
+                    // There was none: turn it off again.
+                    None => {
+                        let _ = self
+                            .shell
+                            .run("reg", &["delete", WIN_DESKTOP, "/v", "SCRNSAVE.EXE", "/f"]);
+                        self.reg_set("ScreenSaveActive", "0")
+                    }
+                }
+            }
+            Os::Linux => Ok(()),
+        }
     }
 }

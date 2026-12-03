@@ -81,10 +81,15 @@ async fn edit_inner(
     rt.wake.notify_one();
     drop(guard);
     if from_here {
-        let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
-        engine
-            .adopt(&all, &state.ctx, &ids)
-            .map_err(|e| e.to_string())?;
+        // These are here already: record them and stop. Nothing runs on this computer,
+        // so turning a switch on never sets off installs of anything else in the profile.
+        let s = state.clone();
+        return tokio::task::spawn_blocking(move || {
+            let engine = s.engine.lock().unwrap_or_else(|p| p.into_inner());
+            engine.adopt(&all, &s.ctx, &ids).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
     }
     apply(state.clone(), all, "desktop").await;
     Ok(())
@@ -93,6 +98,7 @@ async fn edit_inner(
 /// The person started or stopped syncing things found on this computer: they're here
 /// already, so they're sent to the other computers without being applied here again (which
 /// would, say, try to reinstall an app with a package manager this computer doesn't have).
+/// Nothing else in the profile is applied either; the sync loop does that.
 pub async fn sync_from_here(state: &Arc<State>, items: Vec<Item>) -> Result<(), String> {
     edit_inner(state, items, true, None, true).await
 }
@@ -148,10 +154,7 @@ pub async fn overrides(
     item_ids: &[String],
     skip: bool,
 ) -> Result<Vec<Item>, String> {
-    let applied = {
-        let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
-        engine.timeline().applied().map_err(|e| e.to_string())?
-    };
+    let applied = state.timeline.applied().map_err(|e| e.to_string())?;
     let guard = state.sync.lock().await;
     let rt = guard
         .as_ref()
@@ -210,8 +213,7 @@ pub async fn keep_after_undo(state: &Arc<State>, undo: &Entry) {
         return;
     }
     let applied = {
-        let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
-        match engine.timeline().applied() {
+        match state.timeline.applied() {
             Ok(a) => a,
             Err(e) => {
                 warn!(error = %e, "couldn't read the applied state after undo");

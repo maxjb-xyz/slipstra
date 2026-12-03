@@ -1958,3 +1958,196 @@ fn wifi_joins_new_networks_keeps_known_ones_and_undoes() {
         "this computer has no Wi-Fi"
     );
 }
+
+/// Apps installed by hand (an `.app` dragged to Applications, an installer from the
+/// website) aren't Homebrew's or winget's, so asking the package manager says "missing".
+/// They must be recorded as here, never installed again.
+#[test]
+fn apps_installed_by_hand_are_never_installed_again() {
+    let f = fixture();
+    let shell = Arc::new(FakeShell::default());
+    // Homebrew doesn't know these: they came from the apps' own downloads.
+    shell.answer("brew list --cask visual-studio-code", false, "");
+    shell.answer("brew list --cask firefox", false, "");
+    let packages = Packages::new(Os::Macos, shell.clone(), catalog())
+        .with_found(Arc::new(|_| vec!["vscode".to_string()]));
+    let vscode = item("app:vscode", Category::App, json!({}));
+    let firefox = item("app:firefox", Category::App, json!({}));
+    assert!(packages.here_already(&vscode));
+    assert!(!packages.here_already(&firefox));
+
+    let e = Engine::new(vec![Box::new(packages)], Timeline::open(&f.data).unwrap());
+    let desired = vec![vscode.clone()];
+    // Nothing to plan, nothing run, no Timeline entry; it counts as applied.
+    assert!(e.plan(&desired, &ctx()).unwrap().is_empty());
+    let entry = e.apply(&desired, &ctx(), "sync").unwrap();
+    assert!(entry.steps.is_empty());
+    assert!(e.timeline().list().unwrap().is_empty());
+    assert_eq!(e.timeline().applied().unwrap(), desired);
+    assert!(!shell.calls().iter().any(|c| c.starts_with("brew install")));
+
+    // An app that really is missing still installs.
+    let desired = vec![vscode, firefox];
+    let entry = e.apply(&desired, &ctx(), "sync").unwrap();
+    assert_eq!(entry.steps.len(), 1);
+    assert!(shell
+        .calls()
+        .contains(&"brew install --cask firefox".to_string()));
+    assert!(!shell
+        .calls()
+        .contains(&"brew install --cask visual-studio-code".to_string()));
+}
+
+#[test]
+fn command_errors_lead_with_the_tools_own_error_line() {
+    let shell = FakeShell::default();
+    shell.answers.lock().unwrap().insert(
+        "brew install --cask claude".into(),
+        Output {
+            success: false,
+            stdout: String::new(),
+            stderr: "==> Auto-updating Homebrew...\n==> Downloading\nError: It seems there is already an App at '/Applications/Claude.app'.".into(),
+        },
+    );
+    let err = shell
+        .run_ok("brew", &["install", "--cask", "claude"])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.ends_with("Error: It seems there is already an App at '/Applications/Claude.app'."),
+        "{err}"
+    );
+}
+
+/// A moving (aerial) wallpaper picked on one Mac: another Mac gets the same choice in its
+/// wallpaper store, every display included; undo puts the store back.
+#[test]
+fn a_moving_mac_wallpaper_shows_on_another_mac_exactly() {
+    use crate::appliers::desktop::Wallpaper;
+    use slipstra_scan::mac_wallpaper::{parse_store, AERIALS};
+    let f = fixture();
+    let files = || FileApplier::new(Some(f.home.clone()));
+    let store_path = f
+        .home
+        .join("Library/Application Support/com.apple.wallpaper/Store/Index.plist");
+    std::fs::create_dir_all(store_path.parent().unwrap()).unwrap();
+    // What the other Mac has now: a picture.
+    let before = mac_store(&[(
+        "AllSpacesAndDisplays",
+        "com.apple.wallpaper.choice.image",
+        None,
+    )]);
+    std::fs::write(&store_path, &before).unwrap();
+    // The choice from the first Mac.
+    let first = mac_store(&[("AllSpacesAndDisplays", AERIALS, Some("SONOMA-1"))]);
+    let choice = parse_store(&first).unwrap().desktop.unwrap();
+    let wall = item(
+        "look:wallpaper",
+        Category::Look,
+        json!({ "name": "Sonoma Horizon (moving)", "mac": choice }),
+    );
+
+    let shell = Arc::new(FakeShell::default());
+    let w = Wallpaper::new(Os::Macos, shell.clone(), files());
+    assert_eq!(w.check(&Action::Add, &wall), Ok(()));
+    let snapshot = w.capture(&wall).unwrap();
+    w.apply(&wall).unwrap();
+    let now = parse_store(&std::fs::read(&store_path).unwrap()).unwrap();
+    assert_eq!(now.desktop.unwrap().asset_id.as_deref(), Some("SONOMA-1"));
+    assert!(shell
+        .calls()
+        .contains(&"killall WallpaperAgent".to_string()));
+
+    w.restore(&wall, &snapshot).unwrap();
+    assert_eq!(std::fs::read(&store_path).unwrap(), before);
+
+    // Windows and Linux can't play it: with no still picture it doesn't apply there.
+    let win = Wallpaper::new(Os::Windows, Arc::new(FakeShell::default()), files());
+    assert!(win.check(&Action::Add, &wall).is_err());
+}
+
+#[test]
+fn screen_savers_carry_to_the_same_os() {
+    use crate::appliers::desktop::ScreenSaver;
+    let f = fixture();
+    let sys32 = f.data.join("System32");
+    std::fs::create_dir_all(&sys32).unwrap();
+    std::fs::write(sys32.join("Mystify.scr"), b"scr").unwrap();
+    let saver = item(
+        "look:screensaver",
+        Category::Look,
+        json!({
+            "name": "Mystify",
+            "windows": { "file": "Mystify.scr", "active": true, "secure": true, "timeoutSecs": 300 }
+        }),
+    );
+    let shell = Arc::new(FakeShell::default());
+    let win = ScreenSaver::new(
+        Os::Windows,
+        shell.clone(),
+        FileApplier::new(Some(f.home.clone())),
+    )
+    .with_system32(sys32.clone());
+    assert_eq!(win.check(&Action::Add, &saver), Ok(()));
+    win.apply(&saver).unwrap();
+    let calls = shell.calls();
+    let set = |name: &str, v: &str| {
+        format!(r"reg add HKCU\Control Panel\Desktop /v {name} /t REG_SZ /d {v} /f")
+    };
+    assert!(calls.contains(&set(
+        "SCRNSAVE.EXE",
+        &sys32.join("Mystify.scr").to_string_lossy()
+    )));
+    assert!(calls.contains(&set("ScreenSaveActive", "1")));
+    assert!(calls.contains(&set("ScreenSaverIsSecure", "1")));
+    assert!(calls.contains(&set("ScreenSaveTimeOut", "300")));
+
+    // A screen saver this Windows doesn't have, or one from a Mac, isn't set.
+    let missing = item(
+        "look:screensaver",
+        Category::Look,
+        json!({ "name": "Gone", "windows": { "file": "Gone.scr" } }),
+    );
+    assert!(win.check(&Action::Add, &missing).is_err());
+    let mac_saver = item(
+        "look:screensaver",
+        Category::Look,
+        json!({ "name": "Flurry", "macModule": { "name": "Flurry", "path": "/System/Library/Screen Savers/Flurry.saver" } }),
+    );
+    assert!(win.check(&Action::Add, &mac_saver).is_err());
+    let linux = ScreenSaver::new(Os::Linux, shell, FileApplier::new(Some(f.home.clone())));
+    assert!(linux.check(&Action::Add, &saver).is_err());
+}
+
+/// A wallpaper store with one place holding a Desktop choice.
+fn mac_store(places: &[(&str, &str, Option<&str>)]) -> Vec<u8> {
+    use plist::{Dictionary, Value};
+    let mut root = Dictionary::new();
+    for (place, provider, asset) in places {
+        let mut cfg = Dictionary::new();
+        if let Some(a) = asset {
+            cfg.insert("assetID".into(), Value::String((*a).into()));
+        }
+        let mut cfg_bin = Vec::new();
+        Value::Dictionary(cfg)
+            .to_writer_binary(&mut cfg_bin)
+            .unwrap();
+        let mut choice = Dictionary::new();
+        choice.insert("Provider".into(), Value::String((*provider).into()));
+        choice.insert("Files".into(), Value::Array(vec![]));
+        choice.insert("Configuration".into(), Value::Data(cfg_bin));
+        let mut content = Dictionary::new();
+        content.insert(
+            "Choices".into(),
+            Value::Array(vec![Value::Dictionary(choice)]),
+        );
+        let mut desktop = Dictionary::new();
+        desktop.insert("Content".into(), Value::Dictionary(content));
+        let mut p = Dictionary::new();
+        p.insert("Desktop".into(), Value::Dictionary(desktop));
+        root.insert((*place).into(), Value::Dictionary(p));
+    }
+    let mut out = Vec::new();
+    Value::Dictionary(root).to_writer_binary(&mut out).unwrap();
+    out
+}

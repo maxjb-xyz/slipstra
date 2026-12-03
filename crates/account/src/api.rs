@@ -37,6 +37,24 @@ pub struct AppCatalog {
     pub etag: Option<String>,
 }
 
+/// One HTTP client for the whole process. A client per call would load the root
+/// certificates, open a new TLS connection and leave its socket open each time; under load
+/// that ran the agent out of file handles (macOS allows a background service 256).
+fn shared_client() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .user_agent(concat!("slipstra-agent/", env!("CARGO_PKG_VERSION")))
+                .timeout(std::time::Duration::from_secs(30))
+                .pool_idle_timeout(std::time::Duration::from_secs(60))
+                .pool_max_idle_per_host(8)
+                .build()
+                .expect("HTTP client builds")
+        })
+        .clone()
+}
+
 pub struct Api {
     base: String,
     http: reqwest::Client,
@@ -46,11 +64,7 @@ impl Api {
     pub fn new(base: &str) -> Self {
         Self {
             base: base.trim_end_matches('/').to_string(),
-            http: reqwest::Client::builder()
-                .user_agent(concat!("slipstra-agent/", env!("CARGO_PKG_VERSION")))
-                .timeout(std::time::Duration::from_secs(30))
-                .build()
-                .expect("HTTP client builds"),
+            http: shared_client(),
         }
     }
 

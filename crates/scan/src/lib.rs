@@ -6,6 +6,7 @@ pub mod default_browser;
 pub mod dev;
 pub mod fonts;
 pub mod look;
+pub mod mac_wallpaper;
 pub mod saves;
 pub mod settings;
 pub mod share;
@@ -45,28 +46,33 @@ pub struct ScanReport {
     pub wifi: Vec<wifi::WifiNetwork>,
 }
 
-/// Run every scanner for the current OS.
+/// Run every scanner for the current OS. They run side by side: several wait on
+/// commands (`defaults`, `npm ls -g`, `networksetup`), and one after another they took
+/// seconds.
 pub fn scan() -> ScanReport {
-    let mut apps = apps::installed();
-    apps.sort();
-    apps.dedup_by(|a, b| a.name == b.name);
-    ScanReport {
-        os: Os::current(),
-        apps,
-        browsers: browsers::scan(),
-        steam: steam::scan(),
-        fonts: fonts::scan(),
-        saves: home()
-            .map(|h| {
-                saves::scan(
-                    &h,
-                    Os::current(),
-                    slipstra_catalog::games::builtin().values(),
-                )
-            })
-            .unwrap_or_default(),
-        look: look::scan(),
-        settings: {
+    std::thread::scope(|t| {
+        let apps = t.spawn(|| {
+            let mut apps = apps::installed();
+            apps.sort();
+            apps.dedup_by(|a, b| a.name == b.name);
+            apps
+        });
+        let browsers = t.spawn(browsers::scan);
+        let steam = t.spawn(steam::scan);
+        let fonts = t.spawn(fonts::scan);
+        let saves = t.spawn(|| {
+            home()
+                .map(|h| {
+                    saves::scan(
+                        &h,
+                        Os::current(),
+                        slipstra_catalog::games::builtin().values(),
+                    )
+                })
+                .unwrap_or_default()
+        });
+        let look = t.spawn(look::scan);
+        let settings = t.spawn(|| {
             let mut found = settings::scan(Os::current(), settings::run_here);
             // Touchpad settings only on a computer that has a touchpad, where that's known.
             if settings::has_touchpad() == Some(false) {
@@ -77,13 +83,30 @@ pub fn scan() -> ScanReport {
                 });
             }
             found
-        },
-        dev: dev::scan(),
-        default_browser: home().and_then(|h| {
-            default_browser::scan(Os::current(), &h, settings::run_here).map(|b| b.key.to_string())
-        }),
-        wifi: wifi::scan(Os::current(), settings::run_here),
-    }
+        });
+        let dev = t.spawn(dev::scan);
+        let default_browser = t.spawn(|| {
+            home().and_then(|h| {
+                default_browser::scan(Os::current(), &h, settings::run_here)
+                    .map(|b| b.key.to_string())
+            })
+        });
+        let wifi = t.spawn(|| wifi::scan(Os::current(), settings::run_here));
+        // A scanner that panics leaves its part empty instead of failing the whole scan.
+        ScanReport {
+            os: Os::current(),
+            apps: apps.join().unwrap_or_default(),
+            browsers: browsers.join().unwrap_or_default(),
+            steam: steam.join().unwrap_or_default(),
+            fonts: fonts.join().unwrap_or_default(),
+            saves: saves.join().unwrap_or_default(),
+            look: look.join().unwrap_or_default(),
+            settings: settings.join().unwrap_or_default(),
+            dev: dev.join().unwrap_or_default(),
+            default_browser: default_browser.join().unwrap_or_default(),
+            wifi: wifi.join().unwrap_or_default(),
+        }
+    })
 }
 
 pub(crate) fn home() -> Option<std::path::PathBuf> {

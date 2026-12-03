@@ -379,9 +379,15 @@ export function Stat({
       <div className="stat-label">{label}</div>
       <div className="stat-value">
         {dot && <Dot tone={dot} />}
-        {value}
+        <span className="stat-text" title={typeof value === "string" ? value : undefined}>
+          {value}
+        </span>
       </div>
-      {sub && <div className="stat-sub">{sub}</div>}
+      {sub && (
+        <div className="stat-sub" title={typeof sub === "string" ? sub : undefined}>
+          {sub}
+        </div>
+      )}
     </>
   );
   return onClick ? (

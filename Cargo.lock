@@ -4018,6 +4018,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
+ "libc",
  "serde",
  "serde_json",
  "slipstra-account",
@@ -4039,6 +4040,7 @@ name = "slipstra-apply"
 version = "0.1.3"
 dependencies = [
  "base64 0.22.1",
+ "plist",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4139,6 +4141,7 @@ name = "slipstra-scan"
 version = "0.1.3"
 dependencies = [
  "base64 0.22.1",
+ "plist",
  "serde",
  "serde_json",
  "slipstra-catalog",

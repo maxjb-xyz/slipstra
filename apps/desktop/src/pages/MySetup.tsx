@@ -18,6 +18,7 @@ import {
   Tag,
   Toggle,
   TopBar,
+  useAgentChange,
 } from "../ui";
 import { itemName } from "./Devices";
 
@@ -50,9 +51,21 @@ const TABS: { name: string; groups: Group[]; note: string }[] = [
 /** The tab for synced items this computer keeps as they are. */
 const EXCEPTIONS = "Kept as is here";
 
+/** The list from last time, shown at once when the page opens again while it reloads. */
+let lastCandidates: ShareCandidate[] | null = null;
+
 /** What this computer has that can sync, with a switch for each. */
 export function MySetup({ shared }: { shared: Shared }) {
-  const [candidates, setCandidates] = useState<ShareCandidate[] | null>(null);
+  const [candidates, setCandidatesState] = useState<ShareCandidate[] | null>(lastCandidates);
+  const setCandidates = useCallback(
+    (next: ShareCandidate[] | null | ((cs: ShareCandidate[] | null) => ShareCandidate[] | null)) =>
+      setCandidatesState((cs) => {
+        const value = typeof next === "function" ? next(cs) : next;
+        lastCandidates = value;
+        return value;
+      }),
+    [],
+  );
   const [tab, setTab] = useState("Apps");
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -60,8 +73,10 @@ export function MySetup({ shared }: { shared: Shared }) {
 
   const load = useCallback(() => {
     invoke<ShareCandidate[]>("share_candidates").then(setCandidates, (e) => setError(String(e)));
-  }, []);
+  }, [setCandidates]);
   useEffect(load, [load]);
+  // The agent rescans in the background and says when something changed.
+  useAgentChange(load);
 
   async function set(items: ShareCandidate[], on: boolean) {
     setBusy(items.length === 1 ? (items[0]?.item.id ?? null) : "all");

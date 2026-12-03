@@ -70,14 +70,11 @@ pub fn holds(state: &State, items: &[Item], source: &str) -> bool {
         Some(Stage::Done) => false,
         Some(Stage::Review) => true,
         None => {
-            let nothing_here = {
-                let engine = state.engine.lock().unwrap_or_else(|p| p.into_inner());
-                engine
-                    .timeline()
-                    .applied()
-                    .map(|a| a.is_empty())
-                    .unwrap_or(false)
-            };
+            let nothing_here = state
+                .timeline
+                .applied()
+                .map(|a| a.is_empty())
+                .unwrap_or(false);
             let brings_something = !slipstra_core::layers::effective(items, &state.ctx).is_empty();
             let review = source == "sync" && nothing_here && brings_something;
             set_stage(

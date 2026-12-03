@@ -10,6 +10,8 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  /* A long name or path breaks onto the next line instead of running out of its box. */
+  overflow-wrap: break-word;
   overflow: hidden;
   -webkit-user-select: none;
   user-select: none;
@@ -379,6 +381,8 @@ html.material .move-screen {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .topbar-actions {
   display: flex;
@@ -389,6 +393,12 @@ html.material .move-screen {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+.crumbs > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .crumb {
   display: inline-flex;
@@ -671,6 +681,7 @@ kbd {
   display: flex;
   align-items: baseline;
   gap: 8px;
+  min-width: 0;
 }
 .count {
   color: var(--sl-text-secondary);
@@ -710,11 +721,21 @@ table.t.timeline {
   border-bottom: 1px solid var(--sl-hairline-soft);
   white-space: nowrap;
 }
+.t th,
+.t td {
+  /* Cells keep their text inside: one-line cells end in "…", others wrap. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .t td {
   padding: 0 10px;
   height: 48px;
   vertical-align: middle;
   transition: background 0.12s var(--sl-ease);
+}
+.t td > *,
+.name-cell > * {
+  min-width: 0;
 }
 /* Rows light up as one rounded strip, like a track list. */
 .t tbody tr:hover td {
@@ -811,9 +832,19 @@ table.t.timeline {
 .stat-label {
   font-size: 12.5px;
   color: var(--sl-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Two by two when the window is narrow, so values keep their room. */
+@media (max-width: 1060px) {
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 .stat-value {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 9px;
   font-size: 22px;
@@ -822,6 +853,11 @@ table.t.timeline {
   margin: 4px 0 2px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.stat-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .stat-sub {
   font-size: 12.5px;
@@ -1090,6 +1126,13 @@ table.t.timeline {
 }
 .setting-row > div:first-child {
   flex: 1;
+}
+.setting-row > div {
+  min-width: 0;
+}
+.setting-row .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .setting-icon {
   width: 32px;
@@ -1450,6 +1493,9 @@ html.linux .move-bar {
   min-height: 44px;
   border-top: 1px solid var(--sl-hairline-soft);
 }
+.phase > * {
+  min-width: 0;
+}
 .card-head + .phase,
 .card-head + .app-strip {
   border-top: 0;
@@ -1460,6 +1506,8 @@ html.linux .move-bar {
   color: var(--sl-text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .phase.stacked {
   flex-direction: column;
@@ -1700,6 +1748,7 @@ html.linux .move-bar {
 .section-head {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 14px 16px 2px;
   font-size: 12px;
@@ -1762,8 +1811,10 @@ html.linux .move-bar {
 .task-text {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   min-width: 0;
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .task-text .name {
   font-weight: 550;

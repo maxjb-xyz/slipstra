@@ -72,6 +72,7 @@ pub fn builtin(
         Box::new(desktop::Wallpaper::new(os, shell.clone(), files())),
         Box::new(desktop::AccentColor::new(os, shell.clone())),
         Box::new(desktop::IdleLock::new(os, shell.clone())),
+        Box::new(desktop::ScreenSaver::new(os, shell.clone(), files())),
         Box::new(settings::Settings::new(os, shell.clone())),
         Box::new(default_browser::DefaultBrowser::new(
             os,
@@ -87,9 +88,45 @@ pub fn builtin(
             package::Packages::new(os, shell, catalog)
                 .with_helper(helper)
                 .with_data_dir(Some(data_dir.to_path_buf()))
-                .with_home(crate::paths::home()),
+                .with_home(crate::paths::home())
+                .with_found(Arc::new(found_apps)),
         ),
     ]
+}
+
+/// Commands macOS ships as stubs that offer to install the Command Line Tools: on PATH
+/// doesn't mean installed for these.
+const MAC_TOOL_STUBS: &[&str] = &["git", "make", "clang", "gcc", "python3", "svn"];
+
+/// Catalog apps installed on this computer, by any route: an app bundle, menu entry or
+/// Apps & features entry the scan knows, or one of the app's commands on PATH.
+fn found_apps(catalog: &BTreeMap<String, CatalogApp>) -> Vec<String> {
+    use crate::shell::Shell as _;
+    let system = crate::shell::System;
+    let mut ids: Vec<String> = slipstra_scan::apps::installed()
+        .iter()
+        .filter_map(|f| slipstra_scan::share::find_installed(catalog, f))
+        .map(|a| a.id.clone())
+        .collect();
+    let tools = std::cell::OnceCell::new();
+    let tools_here = || {
+        *tools.get_or_init(|| {
+            !cfg!(target_os = "macos")
+                || system.run("xcode-select", &["-p"]).is_ok_and(|o| o.success)
+        })
+    };
+    for app in catalog.values() {
+        let here = app
+            .commands
+            .iter()
+            .any(|c| system.has(c) && (!MAC_TOOL_STUBS.contains(&c.as_str()) || tools_here()));
+        if here {
+            ids.push(app.id.clone());
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    ids
 }
 
 /// A string field of an item's value.
