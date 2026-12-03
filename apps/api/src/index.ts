@@ -19,7 +19,7 @@ import {
   VerifyBody,
 } from "./auth";
 import { blobKey, MAX_BLOB_BYTES } from "./blobs";
-import { run as buildCatalog, CATALOG_KEY, type CatalogEnv } from "./catalog/publish";
+import { run as buildCatalog, CATALOG_KEY, type CatalogEnv, openEnvelope } from "./catalog/publish";
 import { MANIFEST_KEY, releaseFileKey, withDownloadLinks } from "./updates";
 
 export { SyncHub } from "./sync-hub";
@@ -324,14 +324,15 @@ app.get("/v1/updates/files/:name", async (c) => {
  */
 app.get("/v1/catalog/apps", async (c) => {
   const obj = await c.env.BLOBS.get(CATALOG_KEY);
-  const signature = obj?.customMetadata?.signature;
-  if (!obj || !signature) return error(c, 404, "no catalog yet");
+  if (!obj) return error(c, 404, "no catalog yet");
   if (c.req.header("If-None-Match") === obj.httpEtag) return c.body(null, 304);
-  return new Response(obj.body, {
+  const opened = openEnvelope(new Uint8Array(await obj.arrayBuffer()));
+  if (!opened) return error(c, 404, "no catalog yet");
+  return new Response(opened.body, {
     headers: {
       "Content-Type": "application/json",
       ETag: obj.httpEtag,
-      "X-Slipstra-Signature": signature,
+      "X-Slipstra-Signature": opened.signature,
       "Cache-Control": "public, max-age=3600",
     },
   });
@@ -357,7 +358,10 @@ app.get("/v0/accounts/:accountId/sync", async (c) => {
 
 export default {
   fetch: app.fetch,
-  /** The cron in wrangler.jsonc rebuilds the app catalog. */
+  /**
+   * Rebuilds the app catalog when a cron is set in wrangler.jsonc (off until the Workers
+   * Paid plan: until then `pnpm --filter @slipstra/api catalog publish` does it).
+   */
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(
       buildCatalog(env, (url) => fetch(url)).then((r) => {

@@ -8,7 +8,7 @@ The hand-written catalog (`catalog/apps`, about 76 apps) maps each app to its pa
 
 ## Decision
 
-- **A scheduled job builds the catalog from the public indexes.** The API Worker's cron (every six hours) reads Homebrew's cask and formula lists, winget's index (the `svrooij/winget-pkgs-index` copy, refreshed every four hours) with homepages from each candidate's manifest in `microsoft/winget-pkgs`, Flathub's AppStream, Arch's `core` and `extra` databases and the AUR's package list. Every reader streams, one record at a time, to stay inside a Worker's memory. Code: `apps/api/src/catalog`. Not GitHub Actions: Actions minutes are kept for the one Linux PR check.
+- **A job builds the catalog from the public indexes.** Until launch it runs on Maximus's computer (`pnpm --filter @slipstra/api catalog publish`), because the Workers Free plan's 10 ms of CPU can't read the indexes; the same code runs as the API Worker's cron every six hours once the cron is switched on under Workers Paid. It reads Homebrew's cask and formula lists, winget's index (the `svrooij/winget-pkgs-index` copy, refreshed every four hours) with homepages from each candidate's manifest in `microsoft/winget-pkgs`, Flathub's AppStream, Arch's `core` and `extra` databases and the AUR's package list. Every reader streams, one record at a time, to stay inside a Worker's memory. Code: `apps/api/src/catalog`. Not GitHub Actions: Actions minutes are kept for the one Linux PR check.
 - **Matching is by homepage first, name second, with a confidence for every package.** Homepages are compared as the host, the host plus first path part (`google.com/chrome`) and, on code hosts, the repository (`github.com/burntsushi/ripgrep`). A homepage several packages of one index share (`apps.kde.org`, `google.com`) only counts together with the name. A name counts alone only when it's unique in both indexes, and never reaches the install-on-its-own bar. A package that matches two others about equally well matches neither. Packages join greedily, strongest pair first, one per index per app.
 - **Two bars.** 0.8 and above installs like a hand-written app. 0.5 to 0.8 is published but waits: Move lists it under "Check these matches" with the package and homepage, and it installs only after the person says it's right; the answer is kept on that computer (`catalog/confirmed.json` in the data folder). Below 0.5 isn't published.
 - **Only apps that help a Move are published**: a package on at least two of Windows, macOS and Linux, one of them a winget package, a cask or a Flatpak. Libraries that only Homebrew and Arch carry are left out. AUR packages need 10 votes, a maintainer, no out-of-date flag and no VCS build.
@@ -20,9 +20,20 @@ The hand-written catalog (`catalog/apps`, about 76 apps) maps each app to its pa
 
 ## Setup
 
-1. `pnpm --filter @slipstra/api catalog keygen`; put the public key in `catalog/signing-key.pub` and set the private one with `wrangler secret put CATALOG_SIGNING_KEY`. Until then agents use the built-in catalog only.
-2. The cron needs the Workers Paid plan: reading the indexes takes seconds of CPU.
-3. `pnpm --filter @slipstra/api catalog generate` runs the same job on a computer against the real indexes and writes `catalog.json`, `report.json` and `review.tsv` (every match below 0.8) to `.catalog/`.
+Once:
+
+1. `pnpm --filter @slipstra/api catalog keygen` writes the private key to `~/.slipstra/catalog-signing-key.jwk` (keep it, never commit it) and the public key to `catalog/signing-key.pub`. Commit that file; agents trust the catalog from the first release built with it.
+2. `pnpm --filter @slipstra/api exec wrangler login`, if this computer hasn't deployed the API before.
+
+Each time you want a fresh catalog (weekly is plenty):
+
+```sh
+pnpm --filter @slipstra/api catalog publish          # add --first the very first time
+```
+
+It downloads the indexes, keeps app ids from the catalog already in R2, signs, checks the signature against `catalog/signing-key.pub`, and uploads `catalog/apps-v1.signed` to the `slipstra-blobs` bucket. If anything fails nothing is uploaded. `catalog generate` does the same into `.catalog/` without uploading, with `review.tsv` listing every match below 0.8.
+
+After launch, on Workers Paid: `wrangler secret put CATALOG_SIGNING_KEY < ~/.slipstra/catalog-signing-key.jwk`, uncomment `triggers` in `apps/api/wrangler.jsonc` and deploy. The cron then does what `publish` does.
 
 ## Known gaps
 

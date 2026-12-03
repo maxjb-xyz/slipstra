@@ -3,7 +3,14 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type Catalog, type GeneratedApp, generate, sane } from "../src/catalog/generate";
 import { homepageKeys, loose, normalize, type Overrides } from "../src/catalog/match";
-import { CATALOG_KEY, HOMEPAGES_KEY, type RunResult, run } from "../src/catalog/publish";
+import {
+  CATALOG_KEY,
+  envelope,
+  HOMEPAGES_KEY,
+  openEnvelope,
+  type RunResult,
+  run,
+} from "../src/catalog/publish";
 import { keygen, sign, verify } from "../src/catalog/sign";
 import {
   type Fetch,
@@ -362,6 +369,15 @@ describe("publishing", () => {
     expect(sane(cat(90), cat(100), 5)).toBeNull();
   });
 
+  it("keeps the signature and the catalog in one object", () => {
+    const body = new TextEncoder().encode('{"format":1}');
+    const opened = openEnvelope(envelope("c2ln+/=", body));
+    expect(opened?.signature).toBe("c2ln+/=");
+    expect(new TextDecoder().decode(opened?.body)).toBe('{"format":1}');
+    expect(openEnvelope(new TextEncoder().encode('{"format":1}'))).toBeNull();
+    expect(openEnvelope(new TextEncoder().encode("not base64!\n{}"))).toBeNull();
+  });
+
   it("signs, and a changed byte fails the check", async () => {
     const { privateJwk, publicKey } = await keygen();
     const data = new TextEncoder().encode('{"format":1}');
@@ -379,6 +395,7 @@ describe("publishing", () => {
         return {
           customMetadata: o.meta,
           json: async () => JSON.parse(new TextDecoder().decode(o.data)),
+          arrayBuffer: async () => o.data.slice().buffer,
         };
       },
       async put(
@@ -433,8 +450,11 @@ describe("publishing", () => {
     const stored = store.get(CATALOG_KEY);
     expect(stored).toBeDefined();
     if (!stored) return;
-    expect(await verify(publicKey, stored.data, stored.meta.signature ?? "")).toBe(true);
-    const catalog = JSON.parse(new TextDecoder().decode(stored.data)) as Catalog;
+    const opened = openEnvelope(stored.data);
+    expect(opened).not.toBeNull();
+    if (!opened) return;
+    expect(await verify(publicKey, opened.body, opened.signature)).toBe(true);
+    const catalog = JSON.parse(new TextDecoder().decode(opened.body)) as Catalog;
     expect(catalog.format).toBe(1);
     expect(byPackage(catalog.apps, "winget", "Zoom.Zoom")?.packages.brew_cask).toBe("zoom");
 

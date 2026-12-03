@@ -11,11 +11,12 @@
   // Releases of the app live under `releases/` (see src/updates.ts).
   // Clipboard images expire with an R2 lifecycle rule, set once per bucket:
   // `wrangler r2 bucket lifecycle add slipstra-blobs clip-8d clip/ --expire-days 8`
-  // Rebuilds the generated app catalog (src/catalog) four times a day. Reading every
-  // package index takes several seconds of CPU, more than the Workers Free plan allows; on
-  // Free the run fails and agents keep the catalog built into them.
-  // The catalog is signed with the secret CATALOG_SIGNING_KEY (docs/app-catalog.md).
-  "triggers": { "crons": ["17 */6 * * *"] },
+  // The generated app catalog (src/catalog) is built and published from a computer for now:
+  //   pnpm --filter @slipstra/api catalog publish
+  // The Worker can rebuild it itself every six hours instead, but reading every package
+  // index takes seconds of CPU, more than the Workers Free plan's 10 ms. On Workers Paid,
+  // set the secret CATALOG_SIGNING_KEY and uncomment:
+  // "triggers": { "crons": ["17 */6 * * *"] },
   "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "slipstra-blobs" }],
   "d1_databases": [
     {

@@ -14,7 +14,43 @@ import { sign } from "./sign";
 import { type Fetch, readAll, type Source } from "./sources";
 import { type HomepageCache, refreshHomepages, withHomepages } from "./winget";
 
-export const CATALOG_KEY = "catalog/apps-v1.json";
+/**
+ * The published catalog: one object holding the signature (base64) on its first line and the
+ * catalog's JSON after it, so the two can never be out of step, whether the cron or
+ * `pnpm --filter @slipstra/api catalog publish` on a computer wrote it.
+ */
+export const CATALOG_KEY = "catalog/apps-v1.signed";
+
+/** The signature line, then the catalog's bytes. */
+export function envelope(signature: string, body: Uint8Array): Uint8Array {
+  const head = new TextEncoder().encode(`${signature}\n`);
+  const out = new Uint8Array(head.length + body.length);
+  out.set(head);
+  out.set(body, head.length);
+  return out;
+}
+
+/** The signature and the catalog's bytes from a published object, or null if malformed. */
+export function openEnvelope(bytes: Uint8Array): { signature: string; body: Uint8Array } | null {
+  const nl = bytes.indexOf(10);
+  if (nl <= 0) return null;
+  const signature = new TextDecoder().decode(bytes.subarray(0, nl)).trim();
+  if (!/^[A-Za-z0-9+/]+=*$/.test(signature)) return null;
+  return { signature, body: bytes.subarray(nl + 1) };
+}
+
+/** The catalog published last, for its app ids. */
+async function readPublished(bucket: R2Bucket): Promise<Catalog | null> {
+  const obj = await bucket.get(CATALOG_KEY);
+  if (!obj) return null;
+  const opened = openEnvelope(new Uint8Array(await obj.arrayBuffer()));
+  if (!opened) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(opened.body)) as Catalog;
+  } catch {
+    return null;
+  }
+}
 export const REPORT_KEY = "catalog/report.json";
 export const HOMEPAGES_KEY = "catalog/winget-homepages.json";
 
@@ -77,7 +113,7 @@ export async function run(
     await env.BLOBS.put(HOMEPAGES_KEY, JSON.stringify(refreshed.cache));
     packages.winget = withHomepages(packages.winget, refreshed.cache);
 
-    const previous = await readJson<Catalog>(env.BLOBS, CATALOG_KEY);
+    const previous = await readPublished(env.BLOBS);
     const { catalog, report } = generate(packages, overrides, previous, now);
     const homepages = { fetched: refreshed.fetched, failed: refreshed.failed };
     await env.BLOBS.put(
@@ -92,9 +128,8 @@ export async function run(
     }
     const bytes = new TextEncoder().encode(JSON.stringify(catalog));
     const signature = await sign(env.CATALOG_SIGNING_KEY, bytes);
-    await env.BLOBS.put(CATALOG_KEY, bytes, {
-      httpMetadata: { contentType: "application/json" },
-      customMetadata: { signature, generated_at: catalog.generated_at },
+    await env.BLOBS.put(CATALOG_KEY, envelope(signature, bytes), {
+      customMetadata: { generated_at: catalog.generated_at },
     });
     return { published: true, report, homepages };
   } catch (e) {

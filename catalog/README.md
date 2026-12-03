@@ -1,6 +1,6 @@
 # App catalog
 
-Slipstra knows thousands of apps from the generated catalog, which the API rebuilds from the public package indexes every six hours (see `docs/adr/0012-generated-app-catalog.md`). The hand-written apps here always win over generated ones: add one when an app needs alternatives, settings files or commands, or when the generated match is wrong. `match-overrides.json` fixes the matcher itself.
+Slipstra knows thousands of apps from the generated catalog, built from the public package indexes with `pnpm --filter @slipstra/api catalog publish` (see `docs/adr/0012-generated-app-catalog.md`). The hand-written apps here always win over generated ones: add one when an app needs alternatives, settings files or commands, or when the generated match is wrong. `match-overrides.json` fixes the matcher itself.
 
 One YAML file per app in `apps/`, mapping a single app identity to its package on each OS. This is plain data so mappings can be added through pull requests; `crates/catalog` validates every file in CI.
 
