@@ -1,0 +1,92 @@
+[
+  {
+    "Name": "Microsoft Visual Studio Code",
+    "PackageId": "Microsoft.VisualStudioCode",
+    "Version": "1.106.3",
+    "Tags": ["code", "editor"]
+  },
+  {
+    "Name": "Telegram Desktop",
+    "PackageId": "Telegram.TelegramDesktop",
+    "Version": "6.3.3",
+    "Tags": ["chat", "messaging"]
+  },
+  {
+    "Name": "Google Chrome",
+    "PackageId": "Google.Chrome",
+    "Version": "143.0.7499.41",
+    "Tags": ["browser"]
+  },
+  {
+    "Name": "Google Earth Pro",
+    "PackageId": "Google.EarthPro",
+    "Version": "7.3.6.10201",
+    "Tags": ["map"]
+  },
+  {
+    "Name": "Mozilla Firefox",
+    "PackageId": "Mozilla.Firefox",
+    "Version": "145.0.2",
+    "Tags": ["browser"]
+  },
+  {
+    "Name": "Firefox Developer Edition",
+    "PackageId": "Mozilla.Firefox.DeveloperEdition",
+    "Version": "146.0b9",
+    "Tags": ["browser"]
+  },
+  {
+    "Name": "Zoom Workplace",
+    "PackageId": "Zoom.Zoom",
+    "Version": "6.6.11.23272",
+    "Tags": ["meeting"]
+  },
+  {
+    "Name": "Signal",
+    "PackageId": "OpenWhisperSystems.Signal",
+    "Version": "7.80.1",
+    "Tags": ["chat"]
+  },
+  {
+    "Name": "Krita",
+    "PackageId": "KDE.Krita",
+    "Version": "5.2.14",
+    "Tags": ["drawing"]
+  },
+  {
+    "Name": "Kdenlive",
+    "PackageId": "KDE.Kdenlive",
+    "Version": "25.08.3",
+    "Tags": ["video"]
+  },
+  {
+    "Name": "Kate",
+    "PackageId": "KDE.Kate",
+    "Version": "25.08.3",
+    "Tags": ["editor"]
+  },
+  {
+    "Name": "RipGrep MSVC",
+    "PackageId": "BurntSushi.ripgrep.MSVC",
+    "Version": "15.1.0",
+    "Tags": ["cli"]
+  },
+  {
+    "Name": "jq",
+    "PackageId": "jqlang.jq",
+    "Version": "1.8.1",
+    "Tags": ["json"]
+  },
+  {
+    "Name": "Notes",
+    "PackageId": "AlfonsoGarcia.Notes",
+    "Version": "1.0",
+    "Tags": []
+  },
+  {
+    "Name": "Notes",
+    "PackageId": "SomeoneElse.Notes",
+    "Version": "2.1",
+    "Tags": []
+  }
+]

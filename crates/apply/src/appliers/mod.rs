@@ -23,13 +23,14 @@ use slipstra_core::Os;
 use crate::shell::Shell;
 use crate::Applier;
 
-/// Every built-in applier for `os`.
+/// Every built-in applier for `os`, with this computer's data folder.
 pub fn builtin(
     os: Os,
     shell: Arc<dyn Shell>,
     catalog: BTreeMap<String, CatalogApp>,
-    chunks: std::path::PathBuf,
+    data_dir: &std::path::Path,
 ) -> Vec<Box<dyn Applier>> {
+    let chunks = crate::chunk_dir(data_dir);
     let files = || file::FileApplier::new(crate::paths::home()).with_chunks(chunks.clone());
     // The agent's own binary runs the elevated `helper` subcommand.
     let helper = std::env::current_exe().ok().filter(|p| {
@@ -62,7 +63,11 @@ pub fn builtin(
             extension::ChromeExtensions::new(os, shell.clone(), crate::paths::home())
                 .with_helper(helper.clone()),
         ),
-        Box::new(package::Packages::new(os, shell, catalog).with_helper(helper)),
+        Box::new(
+            package::Packages::new(os, shell, catalog)
+                .with_helper(helper)
+                .with_data_dir(Some(data_dir.to_path_buf())),
+        ),
     ]
 }
 

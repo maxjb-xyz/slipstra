@@ -1,0 +1,175 @@
+[
+  {
+    "token": "visual-studio-code",
+    "tap": "homebrew/cask",
+    "name": ["Microsoft Visual Studio Code", "VS Code"],
+    "desc": "Open-source code editor",
+    "homepage": "https://code.visualstudio.com/",
+    "artifacts": [
+      {
+        "app": ["Visual Studio Code.app"]
+      },
+      {
+        "binary": ["{{appdir}}/Visual Studio Code.app/Contents/Resources/app/bin/code"]
+      }
+    ],
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "token": "telegram",
+    "tap": "homebrew/cask",
+    "name": ["Telegram for macOS"],
+    "homepage": "https://macos.telegram.org/",
+    "artifacts": [
+      {
+        "app": ["Telegram.app"]
+      }
+    ],
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "token": "telegram-desktop",
+    "tap": "homebrew/cask",
+    "name": ["Telegram Desktop"],
+    "homepage": "https://desktop.telegram.org/",
+    "artifacts": [
+      {
+        "app": [
+          {
+            "target": "Telegram Desktop.app"
+          }
+        ]
+      }
+    ],
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "token": "google-chrome",
+    "tap": "homebrew/cask",
+    "name": ["Google Chrome"],
+    "homepage": "https://www.google.com/chrome/",
+    "artifacts": [
+      {
+        "app": ["Google Chrome.app"]
+      }
+    ],
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "token": "google-earth-pro",
+    "tap": "homebrew/cask",
+    "name": ["Google Earth Pro"],
+    "homepage": "https://www.google.com/earth/versions/",
+    "artifacts": [
+      {
+        "pkg": ["Install Google Earth Pro.pkg"]
+      }
+    ],
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "token": "firefox",
+    "tap": "homebrew/cask",
+    "name": ["Mozilla Firefox"],
+    "homepage": "https://www.mozilla.org/firefox/",
+    "artifacts": [
+      {
+        "app": ["Firefox.app"]
+      }
+    ],
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "token": "firefox@developer-edition",
+    "tap": "homebrew/cask",
+    "name": ["Mozilla Firefox Developer Edition"],
+    "homepage": "https://www.mozilla.org/firefox/developer/",
+    "artifacts": [
+      {
+        "app": ["Firefox Developer Edition.app"]
+      }
+    ],
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "token": "zoom",
+    "tap": "homebrew/cask",
+    "name": ["Zoom"],
+    "homepage": "https://www.zoom.us/",
+    "artifacts": [
+      {
+        "pkg": ["zoomusInstallerFull.pkg"]
+      }
+    ],
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "token": "signal",
+    "tap": "homebrew/cask",
+    "name": ["Signal"],
+    "homepage": "https://signal.org/",
+    "artifacts": [
+      {
+        "app": ["Signal.app"]
+      }
+    ],
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "token": "krita",
+    "tap": "homebrew/cask",
+    "name": ["Krita"],
+    "homepage": "https://krita.org/",
+    "artifacts": [
+      {
+        "app": ["krita.app"]
+      }
+    ],
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "token": "kdenlive",
+    "tap": "homebrew/cask",
+    "name": ["Kdenlive"],
+    "homepage": "https://kdenlive.org/",
+    "artifacts": [
+      {
+        "app": ["kdenlive.app"]
+      }
+    ],
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "token": "flux",
+    "tap": "homebrew/cask",
+    "name": ["f.lux"],
+    "homepage": "https://justgetflux.com/",
+    "artifacts": [
+      {
+        "app": ["Flux.app"]
+      }
+    ],
+    "deprecated": true,
+    "disabled": false
+  },
+  {
+    "token": "notes-thirdparty",
+    "tap": "someone/tap",
+    "name": ["Notes"],
+    "homepage": "https://example.com/",
+    "artifacts": [],
+    "deprecated": false,
+    "disabled": false
+  }
+]

@@ -76,7 +76,8 @@ export function Move({
   }
 
   const ready = steps.filter((s) => !s.skip);
-  const cant = steps.filter((s) => s.skip);
+  const checks = steps.filter((s) => s.skip && s.check);
+  const cant = steps.filter((s) => s.skip && !s.check);
   const swaps = cant.filter((s) => s.canChoose);
   const picked = Object.values(chosen).filter(Boolean).length;
   const appSteps = ready.filter((st) => st.itemId.startsWith("app:"));
@@ -153,7 +154,10 @@ export function Move({
                 Nothing changes until you start. Every step can be undone from the Timeline.
                 {swaps.length > 0 &&
                   ` ${swaps.length} ${swaps.length === 1 ? "app has" : "apps have"} no version here and will be skipped unless you pick a replacement.`}
+                {checks.length > 0 &&
+                  ` ${checks.length} ${checks.length === 1 ? "app needs" : "apps need"} you to check the match first.`}
               </p>
+              {checks.length > 0 && <CheckMatches steps={checks} onChange={onChange} />}
               <button type="button" className="btn-link" onClick={() => setCustom(!custom)}>
                 {custom ? "Hide details" : "Choose what comes over"}
                 <Icon icon={custom ? ChevronDown : ChevronRight} size={13} />
@@ -247,6 +251,79 @@ export function Move({
         {stepNo !== 1 && <Transfer progress={progress} plan={plan.current} finished={finished} />}
       </div>
     </div>
+  );
+}
+
+/**
+ * Apps the catalog matched across systems without being sure: the person says whether the
+ * package is the right app before it installs. Each answer is kept on this computer.
+ */
+function CheckMatches({ steps, onChange }: { steps: Step[]; onChange: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function confirm(c: NonNullable<Step["check"]>) {
+    setBusy(c.package);
+    setError(null);
+    try {
+      await invoke("confirm_match", { app: c.app, manager: c.manager, package: c.package });
+      onChange();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Card title="Check these matches" count={steps.length}>
+      {error && <div className="banner danger">{error}</div>}
+      <table className="t" style={{ textAlign: "left" }}>
+        <thead>
+          <tr>
+            <th>Your app</th>
+            <th>Would install here</th>
+            <th className="right" />
+          </tr>
+        </thead>
+        <tbody>
+          {steps.map((s) => {
+            const c = s.check;
+            if (!c) return null;
+            return (
+              <tr key={s.itemId}>
+                <td>
+                  <span className="name-cell">
+                    <AppIcon id={s.itemId} name={c.name} size={20} />
+                    {c.name}
+                  </span>
+                </td>
+                <td>
+                  <span className="mono-inline">{c.package}</span>{" "}
+                  <span className="muted">from {c.managerLabel}</span>
+                  {c.homepage && <div className="faint">{c.homepage}</div>}
+                </td>
+                <td className="right">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={busy !== null}
+                    onClick={() => confirm(c)}
+                  >
+                    <Icon icon={Check} size={14} />
+                    {busy === c.package ? "Saving…" : "It's the right app"}
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div className="card-body muted" style={{ textAlign: "left" }}>
+        Slipstra matched these across systems but isn't certain, so it doesn't install them until
+        you say they're the right apps. Anything you leave is skipped.
+      </div>
+    </Card>
   );
 }
 

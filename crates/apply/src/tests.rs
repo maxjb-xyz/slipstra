@@ -9,7 +9,7 @@ use slipstra_core::{Category, Item, Os, Scope};
 
 use crate::appliers::file::FileApplier;
 use crate::appliers::look::{parse_reg_dword, DarkMode};
-use crate::appliers::package::Packages;
+use crate::appliers::package::{Manager, Packages};
 use crate::shell::{Output, Shell};
 use crate::*;
 
@@ -501,6 +501,62 @@ fn packages_pick_the_manager_for_each_os() {
         p.describe(&Action::Remove, &vscode),
         "stop syncing Visual Studio Code (stays installed)"
     );
+}
+
+/// A generated app: confident on the Mac and Linux, matched by name only on Windows.
+fn generated_catalog() -> BTreeMap<String, slipstra_catalog::CatalogApp> {
+    let mut c = catalog();
+    let mut app = slipstra_catalog::parse(
+        "lens.yaml",
+        "id: lens\nname: Lens\npackages:\n  winget: Mirantis.Lens\n  brew_cask: lens\n  flatpak: dev.k8slens.OpenLens\n",
+    )
+    .unwrap();
+    app.generated = true;
+    app.confidence = BTreeMap::from([
+        ("winget".into(), 65),
+        ("brew_cask".into(), 97),
+        ("flatpak".into(), 70),
+    ]);
+    c.insert(app.id.clone(), app);
+    c
+}
+
+#[test]
+fn unsure_matches_wait_for_the_person() {
+    let lens = item("app:lens", Category::App, json!({}));
+    let shell = Arc::new(FakeShell::default());
+    let mac = Packages::new(Os::Macos, shell.clone(), generated_catalog());
+    assert_eq!(mac.check(&Action::Add, &lens), Ok(()));
+    assert_eq!(mac.unchecked(&lens), None);
+
+    let dir = tempfile::tempdir().unwrap();
+    let win = Packages::new(Os::Windows, shell.clone(), generated_catalog())
+        .with_data_dir(Some(dir.path().to_path_buf()));
+    let err = win.check(&Action::Add, &lens).unwrap_err();
+    assert!(err.contains("isn't sure Mirantis.Lens"), "{err}");
+    assert!(win.apply(&lens).is_err());
+    assert!(shell.calls().iter().all(|c| !c.contains("Mirantis.Lens")));
+    let u = win.unchecked(&lens).unwrap();
+    assert_eq!(
+        (u.app_id.as_str(), u.manager, u.package.as_str()),
+        ("lens", Manager::Winget, "Mirantis.Lens")
+    );
+
+    // Once checked on this computer, it installs.
+    slipstra_catalog::remote::confirm(dir.path(), "lens", "winget", "Mirantis.Lens").unwrap();
+    assert_eq!(win.check(&Action::Add, &lens), Ok(()));
+    assert_eq!(win.unchecked(&lens), None);
+    win.apply(&lens).unwrap();
+    assert!(shell
+        .calls()
+        .iter()
+        .any(|c| c.starts_with("winget install --id Mirantis.Lens")));
+
+    // A check is for one package: another package under the same app still waits.
+    slipstra_catalog::remote::confirm(dir.path(), "lens", "flatpak", "something.else").unwrap();
+    let linux = Packages::new(Os::Linux, shell, generated_catalog())
+        .with_data_dir(Some(dir.path().to_path_buf()));
+    assert!(linux.check(&Action::Add, &lens).is_err());
 }
 
 #[test]

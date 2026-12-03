@@ -135,7 +135,13 @@ pub async fn overview(state: &Arc<State>) -> Result<Value, String> {
         }
         _ => vec![],
     };
-    let catalog = slipstra_catalog::builtin();
+    let catalog = slipstra_catalog::current();
+    let packages = slipstra_apply::appliers::package::Packages::new(
+        state.ctx.os,
+        Arc::new(slipstra_apply::shell::System),
+        catalog.clone(),
+    )
+    .with_data_dir(Some(state.data_dir.clone()));
     let choices: Vec<Value> = catalog
         .values()
         .filter(|a| a.installable_on(state.ctx.os))
@@ -145,9 +151,26 @@ pub async fn overview(state: &Arc<State>) -> Result<Value, String> {
         .into_iter()
         .map(|s| {
             let mut v = serde_json::to_value(&s).unwrap_or_default();
+            // A generated match the person hasn't checked: they say whether it's right.
+            let check = s
+                .skip
+                .as_ref()
+                .and_then(|_| packages.unchecked(&app_item(&s.item_id)?));
             // Apps with no match here can be swapped for one the person picks.
-            let swappable = s.item_id.starts_with("app:") && s.skip.is_some();
+            let swappable = s.item_id.starts_with("app:") && s.skip.is_some() && check.is_none();
             v["canChoose"] = swappable.into();
+            if let Some(c) = check {
+                let app = catalog.get(&c.app_id);
+                v["check"] = json!({
+                    "app": c.app_id,
+                    "name": c.app_name,
+                    "manager": c.manager.key(),
+                    "managerLabel": c.manager.label(),
+                    "package": c.package,
+                    "confidence": app.and_then(|a| a.confidence.get(c.manager.key())),
+                    "homepage": app.and_then(|a| a.homepage.as_deref()),
+                });
+            }
             v
         })
         .collect();
@@ -157,6 +180,43 @@ pub async fn overview(state: &Arc<State>) -> Result<Value, String> {
         "steps": steps,
         "choices": choices,
     }))
+}
+
+/// An app item, enough to look its app up in the catalog.
+fn app_item(id: &str) -> Option<Item> {
+    id.starts_with("app:").then(|| Item {
+        id: id.to_string(),
+        category: Category::App,
+        scope: Scope::Everywhere,
+        version: slipstra_core::Hlc {
+            millis: 0,
+            counter: 0,
+            node: "local".into(),
+        },
+        base: None,
+        deleted: false,
+        excluded_on: vec![],
+        children: None,
+        value: Default::default(),
+    })
+}
+
+/// The person says a generated match is right: remember it on this computer, so the app
+/// installs. Only a package the catalog really lists for that app can be confirmed.
+pub fn confirm_match(state: &State, app: &str, manager: &str, package: &str) -> Result<(), String> {
+    let catalog = slipstra_catalog::current();
+    let listed = catalog
+        .get(app)
+        .is_some_and(|a| a.package_list().contains(&(manager, package)));
+    if !listed {
+        return Err(format!(
+            "{package} isn't a {manager} package of {app} in the catalog"
+        ));
+    }
+    slipstra_catalog::remote::confirm(&state.data_dir, app, manager, package)
+        .map_err(|e| e.to_string())?;
+    // The engine reads checked matches when it plans, so nothing else needs to change.
+    Ok(())
 }
 
 /// One app swapped for another on this computer.
@@ -201,7 +261,7 @@ pub async fn start(
 }
 
 async fn prepare(state: &Arc<State>, skip: &[String], choose: &[Choice]) -> Result<(), String> {
-    let catalog = slipstra_catalog::builtin();
+    let catalog = slipstra_catalog::current();
     let mut skipped: Vec<String> = skip.to_vec();
     let mut added = Vec::new();
     for c in choose {

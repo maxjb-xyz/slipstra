@@ -19,11 +19,12 @@ import {
   VerifyBody,
 } from "./auth";
 import { blobKey, MAX_BLOB_BYTES } from "./blobs";
+import { run as buildCatalog, CATALOG_KEY, type CatalogEnv } from "./catalog/publish";
 import { MANIFEST_KEY, releaseFileKey, withDownloadLinks } from "./updates";
 
 export { SyncHub } from "./sync-hub";
 
-export interface Env extends EmailEnv {
+export interface Env extends EmailEnv, CatalogEnv {
   SYNC_HUB: DurableObjectNamespace;
   BLOBS: R2Bucket;
   DB: D1Database;
@@ -317,6 +318,25 @@ app.get("/v1/updates/files/:name", async (c) => {
   });
 });
 
+/**
+ * The generated app catalog (see src/catalog). Public, like the app's own updates: the
+ * agent checks the signature in `X-Slipstra-Signature` before it uses any of it.
+ */
+app.get("/v1/catalog/apps", async (c) => {
+  const obj = await c.env.BLOBS.get(CATALOG_KEY);
+  const signature = obj?.customMetadata?.signature;
+  if (!obj || !signature) return error(c, 404, "no catalog yet");
+  if (c.req.header("If-None-Match") === obj.httpEtag) return c.body(null, 304);
+  return new Response(obj.body, {
+    headers: {
+      "Content-Type": "application/json",
+      ETag: obj.httpEtag,
+      "X-Slipstra-Signature": signature,
+      "Cache-Control": "public, max-age=3600",
+    },
+  });
+});
+
 /** Sync WebSocket for an approved device. The hub trusts the device id set here. */
 app.get("/v1/sync", async (c) => {
   const d = await approved(c);
@@ -335,4 +355,15 @@ app.get("/v0/accounts/:accountId/sync", async (c) => {
   return hub.fetch(c.req.raw);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  /** The cron in wrangler.jsonc rebuilds the app catalog. */
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(
+      buildCatalog(env, (url) => fetch(url)).then((r) => {
+        if (r.published) console.log("app catalog published", JSON.stringify(r.report));
+        else console.error("app catalog not published:", r.problem, JSON.stringify(r.report));
+      }),
+    );
+  },
+} satisfies ExportedHandler<Env>;

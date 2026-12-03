@@ -1,0 +1,26 @@
+[
+  {
+    "name": "ripgrep",
+    "tap": "homebrew/core",
+    "desc": "Search tool like grep and The Silver Searcher",
+    "homepage": "https://github.com/BurntSushi/ripgrep",
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "name": "jq",
+    "tap": "homebrew/core",
+    "desc": "Lightweight and flexible command-line JSON processor",
+    "homepage": "https://jqlang.org/",
+    "deprecated": false,
+    "disabled": false
+  },
+  {
+    "name": "openssl@3",
+    "tap": "homebrew/core",
+    "desc": "Cryptography and SSL/TLS Toolkit",
+    "homepage": "https://openssl-library.org",
+    "deprecated": false,
+    "disabled": false
+  }
+]

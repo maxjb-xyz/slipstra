@@ -1,6 +1,7 @@
 //! `slipstra-agent`: the always-on, user-level background service. It serves the local API
 //! the desktop app and CLI use, and owns the apply engine and its Timeline.
 
+mod catalog;
 mod clipboard;
 mod deploy;
 mod files;
@@ -50,6 +51,10 @@ enum Command {
         manager: String,
         /// The catalog app id, or the Chrome extension id.
         app: String,
+        /// The agent's data folder, whose signed copy of the generated catalog is checked
+        /// for apps the built-in catalog doesn't have.
+        #[arg(long)]
+        data_dir: Option<std::path::PathBuf>,
     },
 }
 
@@ -72,7 +77,8 @@ async fn main() -> anyhow::Result<()> {
             action,
             manager,
             app,
-        } => helper::run(&action, &manager, &app),
+            data_dir,
+        } => helper::run(&action, &manager, &app, data_dir.as_deref()),
     }
 }
 
@@ -92,6 +98,11 @@ async fn run() -> anyhow::Result<()> {
     std::env::set_var("PATH", path);
 
     let data_dir = slipstra_apply::paths::data_dir();
+    // The generated app catalog kept from last time, before the engine reads the catalog.
+    match slipstra_catalog::remote::load(&data_dir) {
+        Some(at) => info!(generated_at = %at, "using the generated app catalog"),
+        None => info!("using the built-in app catalog"),
+    }
     let (engine, ctx) = slipstra_apply::open_local(&data_dir)?;
     info!(data = %data_dir.display(), device = %ctx.device_id, "engine ready");
     let account = Account::new(
@@ -111,6 +122,7 @@ async fn run() -> anyhow::Result<()> {
     });
     clipboard::spawn(state.clone());
     saves::spawn(state.clone());
+    catalog::spawn(state.clone());
     // Start sync when signed in, and keep checking: a computer waiting for approval picks
     // up its key and starts syncing on its own.
     tokio::spawn({
@@ -416,7 +428,7 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
                 slipstra_apply::appliers::update::Updates::new(
                     os,
                     Arc::new(slipstra_apply::shell::System),
-                    slipstra_catalog::builtin(),
+                    slipstra_catalog::current(),
                 )
                 .available()
             })
@@ -448,13 +460,18 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
                 .collect();
             ok(moving::start(state.clone(), skip, choose).await)
         }
+        Request::ConfirmMatch {
+            app,
+            manager,
+            package,
+        } => ok(moving::confirm_match(&state, &app, &manager, &package)),
         Request::Share => {
             let report = match tokio::task::spawn_blocking(slipstra_scan::scan).await {
                 Ok(r) => r,
                 Err(e) => return error(e),
             };
             let mut candidates =
-                slipstra_scan::share::candidates(&report, &slipstra_catalog::builtin());
+                slipstra_scan::share::candidates(&report, &slipstra_catalog::current());
             if let Some(rt) = state.sync.lock().await.as_ref() {
                 let r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
                 slipstra_scan::share::mark_synced(&mut candidates, r.items());

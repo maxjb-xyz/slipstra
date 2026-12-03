@@ -188,6 +188,13 @@ impl Account {
         Ok(vault.open_blob(id, &sealed)?)
     }
 
+    /// The generated app catalog from the API this computer signed in to, unless it's
+    /// unchanged since `etag`. Needs no token: the catalog is public, and signed.
+    pub async fn app_catalog(&self, etag: Option<&str>) -> Result<Option<api::AppCatalog>> {
+        let state = self.state()?.ok_or(AccountError::NotSignedIn)?;
+        Api::new(&state.api_url).app_catalog(etag).await
+    }
+
     /// Step 1: email a code.
     pub async fn start_sign_in(api_url: &str, email: &str) -> Result<()> {
         Api::new(api_url).start(email).await
