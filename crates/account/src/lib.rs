@@ -2,7 +2,9 @@
 //! vault, approve and revoke other computers, recover with the recovery code.
 //!
 //! Non-secret state lives in `account.json` in the agent's data folder; the device token,
-//! the device key and the profile key live in the [`store::SecretStore`].
+//! the device key's X25519 half and the profile key live in the [`store::SecretStore`]. The
+//! device key's ML-KEM half is too big for some keychains, so it's kept in `keys/` in the data
+//! folder, encrypted under the X25519 half (see `slipstra_vault::device`).
 
 pub mod api;
 pub mod store;
@@ -19,7 +21,10 @@ use slipstra_vault::{
 };
 
 use api::Api;
-use store::{SecretStore, DEVICE_KEY, DEVICE_TOKEN, PROFILE_KEY};
+use store::{FileStore, SecretStore, DEVICE_KEY, DEVICE_TOKEN, PROFILE_KEY};
+
+/// The sealed ML-KEM half of the device key, in `keys/` in the data folder.
+const DEVICE_PQ_KEY: &str = "device-pq-key";
 
 #[derive(Debug, thiserror::Error)]
 pub enum AccountError {
@@ -89,6 +94,17 @@ fn decode_key(b64: &str) -> Result<[u8; 32]> {
         .ok_or_else(|| AccountError::Invalid("stored key is damaged".into()))
 }
 
+/// A device public key from the server: X25519 only (older computers) or hybrid.
+fn decode_public(b64: &str) -> Result<Vec<u8>> {
+    B64.decode(b64.trim())
+        .ok()
+        .filter(|v| {
+            v.len() == slipstra_vault::device::X25519_PUBLIC_LEN
+                || slipstra_vault::device::is_hybrid(v)
+        })
+        .ok_or_else(|| AccountError::Invalid("that computer's key is damaged".into()))
+}
+
 fn valid_device_id(id: &str) -> Result<&str> {
     if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
@@ -101,6 +117,7 @@ fn valid_device_id(id: &str) -> Result<&str> {
 pub struct Account {
     state_path: PathBuf,
     secrets: Box<dyn SecretStore>,
+    keys: FileStore,
 }
 
 impl Account {
@@ -108,6 +125,7 @@ impl Account {
         Self {
             state_path: data_dir.join("account.json"),
             secrets,
+            keys: FileStore::new(data_dir.join("keys")),
         }
     }
 
@@ -139,13 +157,28 @@ impl Account {
         Ok((state, token, api))
     }
 
-    /// This device's key, made on first use and kept across sign-ins.
+    /// This device's key, made on first use and kept across sign-ins. A computer that signed in
+    /// before device keys were hybrid has only the X25519 half: it gets an ML-KEM half here,
+    /// and [`Account::refresh`] registers the new public key.
     fn device_key(&self) -> Result<DeviceKey> {
-        if let Some(b64) = self.secrets.get(DEVICE_KEY)? {
-            return Ok(DeviceKey::from_bytes(decode_key(&b64)?));
+        let Some(b64) = self.secrets.get(DEVICE_KEY)? else {
+            let key = DeviceKey::generate();
+            self.keys
+                .set(DEVICE_PQ_KEY, &B64.encode(key.sealed_pq_secret()))?;
+            self.secrets
+                .set(DEVICE_KEY, &B64.encode(key.x25519_secret()))?;
+            return Ok(key);
+        };
+        let x = decode_key(&b64)?;
+        if let Some(sealed) = self.keys.get(DEVICE_PQ_KEY)? {
+            let sealed = B64
+                .decode(sealed.trim())
+                .map_err(|_| AccountError::Invalid("stored key is damaged".into()))?;
+            return Ok(DeviceKey::from_parts(x, &sealed)?);
         }
-        let key = DeviceKey::generate();
-        self.secrets.set(DEVICE_KEY, &B64.encode(key.to_bytes()))?;
+        let key = DeviceKey::with_new_pq(x);
+        self.keys
+            .set(DEVICE_PQ_KEY, &B64.encode(key.sealed_pq_secret()))?;
         Ok(key)
     }
 
@@ -215,7 +248,7 @@ impl Account {
         let public = device.public();
         let api = Api::new(api_url);
         let res = api
-            .verify(email, code, device_name, os, &B64.encode(public))
+            .verify(email, code, device_name, os, &B64.encode(&public))
             .await?;
         self.secrets.set(DEVICE_TOKEN, &res.token)?;
         // A different account's profile key must never be reused.
@@ -259,11 +292,34 @@ impl Account {
             Err(e) => return Err(e),
         };
         state.status = me.status.clone();
+        let device = self.device_key()?;
         if me.status == "approved" && self.profile_key()?.is_none() {
             if let Some(wrapped) = &me.wrapped_key {
-                let key = self.device_key()?.unwrap_profile_key(wrapped)?;
+                let key = device.unwrap_profile_key(wrapped)?;
                 self.store_profile_key(&key)?;
             }
+        }
+        // Once this computer holds the profile key, the server needn't keep the wrapped copy:
+        // a copy left there is one more thing to steal. This also cleans up after computers
+        // approved before this was done. Best effort; the next refresh tries again.
+        if me.wrapped_key.is_some() && self.profile_key()?.is_some() {
+            let _ = api.key_received(&token).await;
+        }
+        // A computer that signed in before device keys were hybrid registers its new public
+        // key, so it can be approved (or re-approved) with a post-quantum wrapped key.
+        // Best effort, like above. The fingerprint shown is always that of the key the server
+        // has, since that's the one an approving computer sees.
+        let public = device.public();
+        let registered = decode_public(&me.public_key).ok();
+        if registered.as_deref() == Some(public.as_slice())
+            || api
+                .set_public_key(&token, &B64.encode(&public))
+                .await
+                .is_ok()
+        {
+            state.fingerprint = fingerprint(&public);
+        } else if let Some(k) = registered {
+            state.fingerprint = fingerprint(&k);
         }
         state.has_vault = self.profile_key()?.is_some();
         self.save(&state)?;
@@ -277,7 +333,7 @@ impl Account {
             .await?
             .into_iter()
             .map(|d| DeviceSummary {
-                fingerprint: decode_key(&d.public_key)
+                fingerprint: decode_public(&d.public_key)
                     .map(|k| fingerprint(&k))
                     .unwrap_or_default(),
                 this_device: d.id == state.device_id,
@@ -290,8 +346,9 @@ impl Account {
             .collect())
     }
 
-    /// Approve a waiting computer: hand it the profile key, encrypted to its device key.
+    /// Approve a waiting computer: hand it the profile key, encrypted to its hybrid device key.
     /// The person should first check that its fingerprint matches what that computer shows.
+    /// A computer still on an older Slipstra (an X25519-only key) is refused until it updates.
     pub async fn approve(&self, device_id: &str) -> Result<()> {
         let id = valid_device_id(device_id)?;
         let (_, token, api) = self.signed_in()?;
@@ -304,7 +361,7 @@ impl Account {
             .into_iter()
             .find(|d| d.id == id && d.status == "pending")
             .ok_or_else(|| AccountError::Invalid("no computer waiting with that id".into()))?;
-        let wrapped = wrap_profile_key(&key, &decode_key(&target.public_key)?);
+        let wrapped = wrap_profile_key(&key, &decode_public(&target.public_key)?)?;
         api.approve(&token, id, &wrapped).await
     }
 
@@ -372,6 +429,51 @@ mod tests {
         assert_eq!(a.device_key().unwrap().public(), k1);
         assert!(a.vault().unwrap().is_none());
         assert!(a.state().unwrap().is_none());
+    }
+
+    #[test]
+    fn device_key_is_hybrid_and_kept_out_of_the_keychain() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = dir.path().join("s");
+        let a = Account::new(dir.path(), Box::new(FileStore::new(secrets.clone())));
+        let key = a.device_key().unwrap();
+        assert!(slipstra_vault::device::is_hybrid(&key.public()));
+        // The keychain holds only the 32-byte X25519 half; the ML-KEM half is sealed in keys/.
+        let stored = FileStore::new(secrets).get(DEVICE_KEY).unwrap().unwrap();
+        assert_eq!(decode_key(&stored).unwrap(), key.x25519_secret());
+        let sealed = std::fs::read_to_string(dir.path().join("keys").join(DEVICE_PQ_KEY)).unwrap();
+        assert!(B64.decode(sealed).unwrap().len() > 2400);
+    }
+
+    #[test]
+    fn an_older_device_key_gets_an_ml_kem_half() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = FileStore::new(dir.path().join("s"));
+        let old = DeviceKey::generate();
+        secrets
+            .set(DEVICE_KEY, &B64.encode(old.x25519_secret()))
+            .unwrap();
+        let a = Account::new(dir.path(), Box::new(secrets));
+        let upgraded = a.device_key().unwrap();
+        // Same X25519 key as before, so the server can check the new public key continues it.
+        assert_eq!(upgraded.x25519_public(), old.x25519_public());
+        assert_eq!(&upgraded.public()[..32], old.x25519_public().as_slice());
+        // And it's kept: the next load gives the same hybrid key.
+        assert_eq!(a.device_key().unwrap().public(), upgraded.public());
+    }
+
+    #[test]
+    fn public_keys_of_both_kinds_are_read() {
+        let key = DeviceKey::generate();
+        assert_eq!(
+            decode_public(&B64.encode(key.public())).unwrap(),
+            key.public()
+        );
+        assert_eq!(
+            decode_public(&B64.encode(key.x25519_public())).unwrap(),
+            key.x25519_public()
+        );
+        assert!(decode_public(&B64.encode([0u8; 64])).is_err());
     }
 
     #[test]

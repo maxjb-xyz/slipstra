@@ -154,6 +154,31 @@ impl Api {
         Ok(())
     }
 
+    /// Replace this computer's public key with its hybrid one (same X25519 half).
+    pub async fn set_public_key(&self, token: &str, public_key: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.http
+                    .put(self.url("/v1/devices/me/public-key"))
+                    .bearer_auth(token)
+                    .json(&json!({ "publicKey": public_key })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Tell the server this computer has its profile key, so it deletes the wrapped copy.
+    pub async fn key_received(&self, token: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.http
+                    .post(self.url("/v1/devices/me/key-received"))
+                    .bearer_auth(token),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn devices(&self, token: &str) -> Result<Vec<RemoteDevice>> {
         #[derive(Deserialize)]
         struct List {

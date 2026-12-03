@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  ApproveBody,
   bearer,
   checkCode,
+  checkPublicKeyChange,
+  HYBRID_PUBLIC_LEN,
   hashCode,
   MAX_CODE_ATTEMPTS,
   newCode,
   newToken,
+  publicKeyBytes,
   StartBody,
   VerifyBody,
 } from "../src/auth";
@@ -60,5 +64,43 @@ describe("request bodies", () => {
       VerifyBody.safeParse({ email: "a@x.com", code: "123456", device: { ...device, os: "ios" } })
         .success,
     ).toBe(false);
+  });
+});
+
+const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const key = (len: number, fill: number) => b64(new Uint8Array(len).fill(fill));
+
+describe("device public keys", () => {
+  const legacy = key(32, 7);
+  const hybrid = b64(Uint8Array.from({ length: HYBRID_PUBLIC_LEN }, (_, i) => (i < 32 ? 7 : 9)));
+
+  it("accept X25519-only and hybrid keys, nothing else", () => {
+    expect(publicKeyBytes(legacy)?.length).toBe(32);
+    expect(publicKeyBytes(hybrid)?.length).toBe(HYBRID_PUBLIC_LEN);
+    expect(publicKeyBytes(key(64, 1))).toBeNull();
+    expect(publicKeyBytes("not base64!")).toBeNull();
+    expect(
+      VerifyBody.safeParse({
+        email: "a@x.com",
+        code: "123456",
+        device: { ...device, publicKey: hybrid },
+      }).success,
+    ).toBe(true);
+  });
+
+  it("can move to a hybrid key only when it keeps the X25519 half", () => {
+    const dev = { public_key: legacy, status: "approved", wrapped_key: null };
+    expect(checkPublicKeyChange(dev, hybrid)).toBeNull();
+    expect(checkPublicKeyChange({ ...dev, status: "pending" }, hybrid)).toBeNull();
+    const otherX = b64(Uint8Array.from({ length: HYBRID_PUBLIC_LEN }, () => 9));
+    expect(checkPublicKeyChange(dev, otherX)).toMatch(/X25519/);
+    expect(checkPublicKeyChange(dev, key(32, 8))).toMatch(/hybrid/);
+    expect(checkPublicKeyChange({ ...dev, wrapped_key: "x" }, hybrid)).toMatch(/pick up/);
+    expect(checkPublicKeyChange({ ...dev, status: "revoked" }, hybrid)).toMatch(/sign in/);
+  });
+
+  it("leave room for a hybrid wrapped key", () => {
+    expect(ApproveBody.safeParse({ wrappedKey: "A".repeat(1593) }).success).toBe(true);
+    expect(ApproveBody.safeParse({ wrappedKey: "A".repeat(4096) }).success).toBe(false);
   });
 });

@@ -85,19 +85,86 @@ fn tampering_is_detected() {
 fn approving_a_device_hands_over_the_profile_key() {
     let profile = ProfileKey::generate();
     let new_device = DeviceKey::generate();
-    let wrapped = wrap_profile_key(&profile, &new_device.public());
+    let public = new_device.public();
+    assert_eq!(public.len(), device::HYBRID_PUBLIC_LEN);
+    let wrapped = wrap_profile_key(&profile, &public).unwrap();
+    assert_eq!(B64.decode(&wrapped).unwrap()[0], 2);
     assert_eq!(new_device.unwrap_profile_key(&wrapped).unwrap(), profile);
     assert_eq!(
         DeviceKey::generate().unwrap_profile_key(&wrapped),
         Err(VaultError::Decrypt)
     );
-    let restored = DeviceKey::from_bytes(new_device.to_bytes());
-    assert_eq!(restored.public(), new_device.public());
+    // Fresh ephemeral keys and nonce every time.
+    assert_ne!(wrap_profile_key(&profile, &public).unwrap(), wrapped);
+}
+
+#[test]
+fn device_keys_survive_storage() {
+    let key = DeviceKey::generate();
+    let sealed = key.sealed_pq_secret();
+    // The ML-KEM secret isn't stored in the clear.
+    assert!(sealed.len() > 2400);
+    let restored = DeviceKey::from_parts(key.x25519_secret(), &sealed).unwrap();
+    assert_eq!(restored.public(), key.public());
+    // Without the keychain half, the file is useless.
+    assert_eq!(
+        DeviceKey::from_parts(DeviceKey::generate().x25519_secret(), &sealed).err(),
+        Some(VaultError::Decrypt)
+    );
+    let profile = ProfileKey::generate();
+    let wrapped = wrap_profile_key(&profile, &key.public()).unwrap();
+    assert_eq!(restored.unwrap_profile_key(&wrapped).unwrap(), profile);
+}
+
+#[test]
+fn both_halves_are_needed_to_unwrap() {
+    let profile = ProfileKey::generate();
+    let device = DeviceKey::generate();
+    let wrapped = wrap_profile_key(&profile, &device.public()).unwrap();
+    // Same X25519 half, different ML-KEM half: the ML-KEM part alone stops it.
+    let same_x = DeviceKey::with_new_pq(device.x25519_secret());
+    assert_eq!(same_x.x25519_public(), device.x25519_public());
+    assert_eq!(
+        same_x.unwrap_profile_key(&wrapped),
+        Err(VaultError::Decrypt)
+    );
+    // Any changed byte, in either ciphertext, is caught.
+    let bytes = B64.decode(&wrapped).unwrap();
+    for i in [1, 40, 40 + device::MLKEM_CIPHERTEXT_LEN, bytes.len() - 1] {
+        let mut flipped = bytes.clone();
+        flipped[i] ^= 1;
+        assert_eq!(
+            device.unwrap_profile_key(&B64.encode(&flipped)),
+            Err(VaultError::Decrypt),
+            "byte {i}"
+        );
+    }
+}
+
+#[test]
+fn older_computers_are_handled() {
+    let profile = ProfileKey::generate();
+    let device = DeviceKey::generate();
+    // Nothing new is wrapped to an X25519-only key.
+    assert_eq!(
+        wrap_profile_key(&profile, &device.x25519_public()),
+        Err(VaultError::OlderDevice)
+    );
+    assert!(wrap_profile_key(&profile, &[0u8; 100]).is_err());
+    // A key an older computer wrapped (X25519 only) still opens after this one updates.
+    let old = device::wrap_profile_key_v1(&profile, &device.x25519_public());
+    assert_eq!(device.unwrap_profile_key(&old).unwrap(), profile);
 }
 
 #[test]
 fn fingerprints_are_six_digits() {
-    let fp = fingerprint(&DeviceKey::generate().public());
+    let key = DeviceKey::generate();
+    let fp = fingerprint(&key.public());
+    // Covers the ML-KEM half too, not just X25519.
+    assert_ne!(
+        fingerprint(&DeviceKey::with_new_pq(key.x25519_secret()).public()),
+        fp
+    );
     assert_eq!(fp.len(), 7);
     assert!(fp.chars().enumerate().all(|(i, c)| if i == 3 {
         c == ' '

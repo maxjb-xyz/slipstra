@@ -8,11 +8,13 @@
 //! - **Items** are encrypted with XChaCha20-Poly1305 under a random nonce. The item key and
 //!   version are bound in as associated data, so the hub can't move a ciphertext to another
 //!   key or change its version without the device noticing.
-//! - A new device gets the profile key **wrapped** to its X25519 public key by a device that
-//!   already has it. Both screens show the same short [`fingerprint`] so the user can check
-//!   they're approving the right computer.
+//! - A new device gets the profile key **wrapped** to its public key by a device that already
+//!   has it. A device key is hybrid, X25519 plus ML-KEM-768, so the wrapped key stays safe even
+//!   against a future quantum computer (see [`device`]). Both screens show the same short
+//!   [`fingerprint`] so the user can check they're approving the right computer.
 //! - The **recovery code** is the profile key written out for people, with a checksum.
 
+pub mod device;
 mod recovery;
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -25,13 +27,13 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use slipstra_core::{Hlc, Item, Scope};
-use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
+pub use device::{fingerprint, wrap_profile_key, DeviceKey};
 pub use recovery::{parse_recovery_code, recovery_code};
 
 const FORMAT: u8 = 1;
-const NONCE_LEN: usize = 24;
+pub(crate) const NONCE_LEN: usize = 24;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum VaultError {
@@ -43,13 +45,15 @@ pub enum VaultError {
     Damaged(String),
     #[error("item doesn't match its key or version")]
     Mismatch,
+    #[error("that computer runs an older Slipstra: update it, then approve it")]
+    OlderDevice,
     #[error("that recovery code isn't right: {0}")]
     RecoveryCode(String),
 }
 
 pub type Result<T> = std::result::Result<T, VaultError>;
 
-fn random<const N: usize>() -> [u8; N] {
+pub(crate) fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     OsRng.fill_bytes(&mut b);
     b
@@ -275,88 +279,6 @@ impl Vault {
         }
         Ok(item)
     }
-}
-
-/// A device's long-term X25519 key, used to receive the profile key when it's approved.
-pub struct DeviceKey(StaticSecret);
-
-impl DeviceKey {
-    pub fn generate() -> Self {
-        Self(StaticSecret::from(random::<32>()))
-    }
-
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(StaticSecret::from(bytes))
-    }
-
-    pub fn to_bytes(&self) -> [u8; 32] {
-        self.0.to_bytes()
-    }
-
-    pub fn public(&self) -> [u8; 32] {
-        PublicKey::from(&self.0).to_bytes()
-    }
-
-    /// Decrypt a profile key another device wrapped for this one.
-    pub fn unwrap_profile_key(&self, wrapped: &str) -> Result<ProfileKey> {
-        let bytes = B64
-            .decode(wrapped)
-            .map_err(|e| VaultError::Damaged(e.to_string()))?;
-        if bytes.len() < 1 + 32 + NONCE_LEN || bytes[0] != FORMAT {
-            return Err(VaultError::Damaged("not a wrapped key".into()));
-        }
-        let eph: [u8; 32] = bytes[1..33].try_into().expect("length checked");
-        let nonce = &bytes[33..33 + NONCE_LEN];
-        let ct = &bytes[33 + NONCE_LEN..];
-        let shared = self.0.diffie_hellman(&PublicKey::from(eph));
-        let cipher = wrap_cipher(shared.as_bytes(), &eph, &self.public());
-        let mut key = cipher
-            .decrypt(XNonce::from_slice(nonce), ct)
-            .map_err(|_| VaultError::Decrypt)?;
-        let arr: [u8; 32] = key
-            .as_slice()
-            .try_into()
-            .map_err(|_| VaultError::Damaged("wrong key length".into()))?;
-        key.zeroize();
-        Ok(ProfileKey::from_bytes(arr))
-    }
-}
-
-fn wrap_cipher(shared: &[u8; 32], eph: &[u8; 32], recipient: &[u8; 32]) -> XChaCha20Poly1305 {
-    let mut info = b"slipstra/v1/wrap".to_vec();
-    info.extend_from_slice(eph);
-    info.extend_from_slice(recipient);
-    let mut k = [0u8; 32];
-    Hkdf::<Sha256>::new(None, shared)
-        .expand(&info, &mut k)
-        .expect("32 bytes is a valid HKDF output length");
-    let cipher = XChaCha20Poly1305::new((&k).into());
-    k.zeroize();
-    cipher
-}
-
-/// Encrypt the profile key so only the device holding `recipient`'s secret can read it.
-pub fn wrap_profile_key(profile: &ProfileKey, recipient: &[u8; 32]) -> String {
-    let eph = StaticSecret::from(random::<32>());
-    let eph_pub = PublicKey::from(&eph).to_bytes();
-    let shared = eph.diffie_hellman(&PublicKey::from(*recipient));
-    let cipher = wrap_cipher(shared.as_bytes(), &eph_pub, recipient);
-    let nonce: [u8; NONCE_LEN] = random();
-    let ct = cipher
-        .encrypt(XNonce::from_slice(&nonce), profile.as_bytes().as_slice())
-        .expect("encryption with a valid key can't fail");
-    let mut out = vec![FORMAT];
-    out.extend_from_slice(&eph_pub);
-    out.extend_from_slice(&nonce);
-    out.extend_from_slice(&ct);
-    B64.encode(out)
-}
-
-/// Six digits both devices show during approval, e.g. `"482 019"`.
-pub fn fingerprint(public: &[u8; 32]) -> String {
-    let d = Sha256::digest([b"slipstra/v1/fingerprint".as_slice(), public].concat());
-    let n = u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000;
-    format!("{:03} {:03}", n / 1000, n % 1000)
 }
 
 fn hex(bytes: &[u8]) -> String {
