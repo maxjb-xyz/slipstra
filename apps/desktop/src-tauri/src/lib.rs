@@ -4,6 +4,7 @@
 
 mod icons;
 mod update;
+mod window;
 
 use std::time::Duration;
 
@@ -387,6 +388,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             wait_for_change,
+            window::window_material,
             add_folder,
             scan,
             agent_status,

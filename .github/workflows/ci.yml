@@ -48,6 +48,8 @@ jobs:
       - run: pnpm -r typecheck
       - run: pnpm -r test
       - name: Bundle the Worker
+        # Takes seconds; once it hung until the job timed out, so cap it.
+        timeout-minutes: 3
         run: pnpm --filter @slipstra/api exec wrangler deploy --dry-run --outdir dist
       # The Tauri crate embeds the built frontend at compile time.
       - run: pnpm --filter @slipstra/desktop build

@@ -56,8 +56,131 @@ export function Logo({ size = 22 }: { size?: number }) {
 
 /** Whether the app runs on macOS, where the window draws the traffic lights over the page. */
 export function isMac(): boolean {
-  return /Macintosh|Mac OS X/.test(navigator.userAgent);
+  return platform() === "mac";
 }
+
+export type Platform = "mac" | "windows" | "linux";
+
+/** The operating system the window belongs to, which decides how its frame is drawn. */
+export function platform(): Platform {
+  const ua = navigator.userAgent;
+  if (/Macintosh|Mac OS X/.test(ua)) return "mac";
+  if (/Windows/.test(ua)) return "windows";
+  return "linux";
+}
+
+/**
+ * Marks the page with its OS (`html.mac`, `html.windows`, `html.linux`) and, where the system
+ * material is showing behind the window (macOS sidebar, Windows 11 Mica), `html.material`.
+ */
+export function useWindowFrame() {
+  useEffect(() => {
+    const root = document.documentElement;
+    const os = platform();
+    for (const p of ["mac", "windows", "linux"]) root.classList.toggle(p, p === os);
+    invoke<boolean>("window_material").then(
+      (on) => root.classList.toggle("material", on === true),
+      () => root.classList.remove("material"),
+    );
+  }, []);
+}
+
+/**
+ * Minimize, maximize and close, drawn the way the OS draws them, for Windows and Linux where
+ * the window has no system title bar. macOS keeps its own traffic lights.
+ */
+export function WindowControls() {
+  const os = platform();
+  const [maximized, setMaximized] = useState(false);
+  useEffect(() => {
+    if (os === "mac") return;
+    let stop: (() => void) | undefined;
+    let live = true;
+    import("@tauri-apps/api/window")
+      .then(async ({ getCurrentWindow }) => {
+        const w = getCurrentWindow();
+        const sync = () =>
+          w.isMaximized().then(
+            (m) => live && setMaximized(m),
+            () => {},
+          );
+        sync();
+        const off = await w.onResized(sync);
+        if (live) stop = off;
+        else off();
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+      stop?.();
+    };
+  }, [os]);
+  if (os === "mac") return null;
+  const act = (what: "minimize" | "toggleMaximize" | "close") => () => {
+    import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) => getCurrentWindow()[what]())
+      .catch(() => {});
+  };
+  const glyphs = os === "windows" ? WIN_GLYPHS : GTK_GLYPHS;
+  return (
+    <div className={`window-controls ${os}`}>
+      <button type="button" className="wc" aria-label="Minimize" onClick={act("minimize")}>
+        {glyphs.minimize}
+      </button>
+      <button
+        type="button"
+        className="wc"
+        aria-label={maximized ? "Restore" : "Maximize"}
+        onClick={act("toggleMaximize")}
+      >
+        {maximized ? glyphs.restore : glyphs.maximize}
+      </button>
+      <button type="button" className="wc close" aria-label="Close" onClick={act("close")}>
+        {glyphs.close}
+      </button>
+    </div>
+  );
+}
+
+// Windows 11 caption glyphs (Segoe Fluent Icons shapes, 10px, hairline).
+const winSvg = (d: ReactNode) => (
+  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+    <g fill="none" stroke="currentColor" strokeWidth="1" shapeRendering="crispEdges">
+      {d}
+    </g>
+  </svg>
+);
+const WIN_GLYPHS = {
+  minimize: winSvg(<path d="M0 5.5h10" />),
+  maximize: winSvg(<rect x="0.5" y="0.5" width="9" height="9" rx="1" />),
+  restore: winSvg(
+    <>
+      <rect x="0.5" y="2.5" width="7" height="7" rx="1" />
+      <path d="M2.5 2.5v-1a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1" />
+    </>,
+  ),
+  close: winSvg(<path d="M0.5 0.5l9 9M9.5 0.5l-9 9" shapeRendering="geometricPrecision" />),
+};
+
+// Adwaita / Breeze-style symbolic glyphs, inside round buttons.
+const gtkSvg = (d: ReactNode) => (
+  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+    <g fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+      {d}
+    </g>
+  </svg>
+);
+const GTK_GLYPHS = {
+  minimize: gtkSvg(<path d="M5 10.5h6" />),
+  maximize: gtkSvg(<rect x="4.75" y="4.75" width="6.5" height="6.5" rx="1" />),
+  restore: gtkSvg(
+    <>
+      <rect x="4.75" y="6.25" width="5" height="5" rx="1" />
+      <path d="M6.75 4.75h3.5a1 1 0 0 1 1 1v3.5" />
+    </>,
+  ),
+  close: gtkSvg(<path d="M5.5 5.5l5 5M10.5 5.5l-5 5" />),
+};
 
 // ---- App icons --------------------------------------------------------------------------
 

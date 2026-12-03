@@ -67,10 +67,15 @@ const SHOTS = [
 
 // macOS look by default: the page sees a Mac user agent, and the traffic lights the window
 // draws (tauri.conf.json trafficLightPosition) are painted on, since a browser has none.
-// MAC=0 for the Windows/Linux look.
-const mac = process.env.MAC !== "0";
-const UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+// OS=windows or OS=linux for those frames (MAC=0 is OS=linux).
+const os = process.env.OS ?? (process.env.MAC === "0" ? "linux" : "mac");
+const mac = os === "mac";
+const UA = {
+  mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  windows:
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+  linux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+}[os];
 const LIGHTS = `(() => {
   const draw = () => {
     if (document.getElementById("fake-lights")) return;
@@ -92,7 +97,7 @@ for (const [name, scene, steps] of SHOTS) {
   const page = await browser.newPage({
     viewport: { width: 1280, height: 800 },
     deviceScaleFactor: 2,
-    ...(mac ? { userAgent: UA } : {}),
+    userAgent: UA,
   });
   await page.addInitScript(mock);
   if (mac) await page.addInitScript(LIGHTS);
