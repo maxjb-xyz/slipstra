@@ -194,6 +194,7 @@ async fn record(state: &Arc<State>, content: Content) {
     }
     rt.wake.notify_one();
     state.clip.tidy(r.items());
+    state.touch();
 }
 
 async fn upload(state: &State, img: &Image) -> Result<String, String> {

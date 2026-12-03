@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Check, ClipboardList, Copy, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ClipboardState } from "../types";
-import { Card, Empty, Icon, Toggle, TopBar, when } from "../ui";
+import { Card, Empty, Icon, Toggle, TopBar, useAgentChange, when } from "../ui";
 
 /** Clipboard history shared between the person's computers. */
 export function Clipboard() {
@@ -22,9 +22,10 @@ export function Clipboard() {
 
   useEffect(() => {
     load();
-    const id = setInterval(load, 3000);
+    const id = setInterval(load, 30000);
     return () => clearInterval(id);
   }, [load]);
+  useAgentChange(load);
 
   async function run(cmd: string, args: Record<string, unknown>) {
     setError(null);

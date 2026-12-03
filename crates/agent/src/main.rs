@@ -108,6 +108,7 @@ async fn run() -> anyhow::Result<()> {
         clip: clipboard::Handle::new(&data_dir),
         moving: Mutex::new(moving::Progress::default()),
         draining: std::sync::atomic::AtomicBool::new(false),
+        changes: tokio::sync::watch::channel(0).0,
     });
     clipboard::spawn(state.clone());
     saves::spawn(state.clone());
@@ -117,13 +118,24 @@ async fn run() -> anyhow::Result<()> {
         let state = state.clone();
         async move {
             loop {
-                if state.account.state().ok().flatten().is_some_and(|a| {
+                let waiting = state.account.state().ok().flatten().is_some_and(|a| {
                     a.status == "pending" || (a.status == "approved" && !a.has_vault)
-                }) {
+                });
+                if waiting {
+                    let before = state.account.state().ok().flatten();
                     let _ = state.account.refresh().await;
+                    let after = state.account.state().ok().flatten();
+                    if before.map(|a| (a.status, a.has_vault))
+                        != after.map(|a| (a.status, a.has_vault))
+                    {
+                        state.touch();
+                    }
                 }
                 sync::reconcile(&state).await;
-                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                // A computer waiting for approval checks every few seconds, so it starts
+                // the moment it's approved; the request is tiny.
+                let wait = if waiting { 3 } else { 15 };
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
             }
         }
     });
@@ -190,9 +202,16 @@ pub struct State {
     pub moving: Mutex<moving::Progress>,
     /// Set when the agent is about to be stopped for an update: no more changes.
     pub draining: std::sync::atomic::AtomicBool,
+    /// Counts changes the app shows, so it can wait for the next one instead of polling.
+    pub changes: tokio::sync::watch::Sender<u64>,
 }
 
 impl State {
+    /// Tell a waiting app that something changed.
+    pub fn touch(&self) {
+        self.changes.send_modify(|n| *n += 1);
+    }
+
     pub fn draining(&self) -> bool {
         self.draining.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -285,6 +304,41 @@ where
 }
 
 async fn handle(req: Request, state: Arc<State>) -> Response {
+    if let Request::WaitForChange { since } = req {
+        let mut rx = state.changes.subscribe();
+        if *rx.borrow_and_update() == since {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(25), rx.changed()).await;
+        }
+        let seq = *rx.borrow();
+        return Response::Changed { seq };
+    }
+    // Requests that only read leave nothing new to show.
+    let reads = matches!(
+        req,
+        Request::Ping
+            | Request::Status
+            | Request::Scan
+            | Request::Plan { .. }
+            | Request::Timeline { .. }
+            | Request::Devices
+            | Request::SyncStatus
+            | Request::Share
+            | Request::Clipboard { .. }
+            | Request::ClipboardImage { .. }
+            | Request::Conflicts
+            | Request::Updates
+            | Request::Move
+    );
+    let before = state.account.state().ok().flatten().map(|a| a.status);
+    let resp = handle_inner(req, state.clone()).await;
+    let after = state.account.state().ok().flatten().map(|a| a.status);
+    if !reads || before != after {
+        state.touch();
+    }
+    resp
+}
+
+async fn handle_inner(req: Request, state: Arc<State>) -> Response {
     if state.draining() && !matches!(req, Request::Ping | Request::Status | Request::Shutdown) {
         return error("Slipstra is restarting to finish an update. Try again in a moment.");
     }
@@ -293,6 +347,8 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             drain(&state).await;
             Response::Ok
         }
+        // Answered in `handle`.
+        Request::WaitForChange { .. } => Response::Ok,
         Request::Ping => Response::Pong {
             version: env!("CARGO_PKG_VERSION").into(),
         },

@@ -174,6 +174,8 @@ pub struct Packages {
     catalog: BTreeMap<String, CatalogApp>,
     /// The agent binary, whose `helper` subcommand installs system packages as root.
     helper: Option<std::path::PathBuf>,
+    /// The home folder, where Flatpak apps get linked into the app menu.
+    home: Option<std::path::PathBuf>,
     /// Whether Flatpak and the user's Flathub are ready, checked once per run.
     flatpak_ready: std::sync::Mutex<bool>,
 }
@@ -186,8 +188,14 @@ impl Packages {
             shell,
             catalog,
             helper: None,
+            home: None,
             flatpak_ready: std::sync::Mutex::new(false),
         }
+    }
+
+    pub fn with_home(mut self, home: Option<std::path::PathBuf>) -> Self {
+        self.home = home;
+        self
     }
 
     pub fn with_helper(mut self, helper: Option<std::path::PathBuf>) -> Self {
@@ -324,6 +332,23 @@ impl Packages {
         )?;
         *done = true;
         Ok(())
+    }
+
+    /// Have the desktop's app menu pick up new entries now: KDE caches them (kbuildsycoca),
+    /// others read the folder's desktop database.
+    fn refresh_menu(&self) {
+        if let Some(home) = &self.home {
+            let apps = home.join(".local/share/applications").display().to_string();
+            if self.shell.has("update-desktop-database") {
+                let _ = self.shell.run("update-desktop-database", &[&apps]);
+            }
+        }
+        if let Some(k) = ["kbuildsycoca6", "kbuildsycoca5"]
+            .into_iter()
+            .find(|k| self.shell.has(k))
+        {
+            let _ = self.shell.run(k, &[]);
+        }
     }
 
     fn installed(&self, m: Manager, pkg: &str) -> Result<bool> {
@@ -540,7 +565,20 @@ impl Applier for Packages {
         if self.installed(m, &pkg)? {
             return Ok(());
         }
-        self.change(item, m, &pkg, true)
+        self.change(item, m, &pkg, true)?;
+        if m == Manager::Flatpak && self.shell.has("flatpak") {
+            // Don't report an install that didn't happen.
+            if !self.installed(m, &pkg)? {
+                return Err(failed(format!(
+                    "Flatpak finished, but {pkg} isn't installed for this user"
+                )));
+            }
+            if let Some(home) = &self.home {
+                link_flatpak_exports(home);
+            }
+            self.refresh_menu();
+        }
+        Ok(())
     }
 
     fn remove(&self, _item: &Item) -> Result<()> {
@@ -556,6 +594,34 @@ impl Applier for Packages {
             (false, true) => self.change(item, m, &pkg, false),
             (true, false) => self.change(item, m, &pkg, true),
             _ => Ok(()),
+        }
+    }
+}
+
+/// Link the menu entries and icons Flatpak exports for the user into the folders every desktop
+/// reads. Flatpak's own export folder only joins the menu once the session's XDG_DATA_DIRS
+/// has it, which needs a new login after Flatpak is first installed. Existing files are left
+/// alone; a link to an entry Flatpak removed later is just ignored by the menu.
+pub fn link_flatpak_exports(home: &std::path::Path) {
+    let exports = home.join(".local/share/flatpak/exports/share");
+    let share = home.join(".local/share");
+    link_tree(&exports.join("applications"), &share.join("applications"));
+    link_tree(&exports.join("icons"), &share.join("icons"));
+}
+
+fn link_tree(from: &std::path::Path, to: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let src = e.path();
+        let dst = to.join(e.file_name());
+        if src.is_dir() {
+            link_tree(&src, &dst);
+        } else if std::fs::symlink_metadata(&dst).is_err() {
+            let _ = std::fs::create_dir_all(to);
+            #[cfg(unix)]
+            let _ = std::os::unix::fs::symlink(&src, &dst);
         }
     }
 }
