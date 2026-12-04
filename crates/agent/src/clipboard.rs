@@ -16,7 +16,14 @@ use tracing::{debug, info, warn};
 
 use crate::State;
 
-const POLL: Duration = Duration::from_millis(700);
+/// How often the clipboard is looked at. macOS and Windows keep a change counter, which is
+/// cheap to read, so a copy is picked up within a quarter second. Linux has none: the text
+/// itself is read and compared, so it's looked at a little less often.
+const POLL: Duration = if cfg!(any(target_os = "macos", windows)) {
+    Duration::from_millis(250)
+} else {
+    Duration::from_millis(400)
+};
 
 pub struct Handle {
     tx: Mutex<Sender<Content>>,

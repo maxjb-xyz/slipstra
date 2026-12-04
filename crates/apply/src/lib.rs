@@ -73,6 +73,12 @@ pub trait Applier: Send + Sync {
     fn already_here(&self, _item: &Item) -> bool {
         false
     }
+    /// Whether `item`, recorded as applied here, is verifiably missing from this computer
+    /// now (a system restore, a reinstall, or removed by hand). Only `true` when the applier
+    /// looked and is sure; "can't tell" is `false`.
+    fn gone(&self, _item: &Item) -> bool {
+        false
+    }
 }
 
 /// One line of a dry run.
@@ -169,6 +175,20 @@ impl Engine {
             };
         }
         self.timeline.set_applied(applied.into_values().collect())
+    }
+
+    /// Look on the system for what Slipstra recorded as applied here, and forget the items
+    /// that are gone, so the next plan offers them again instead of trusting the record.
+    /// Returns the items forgotten. Nothing is installed or changed on the computer.
+    pub fn forget_missing(&self) -> Result<Vec<Item>> {
+        let applied = self.timeline.applied()?;
+        let (gone, kept): (Vec<Item>, Vec<Item>) = applied
+            .into_iter()
+            .partition(|i| self.applier_for(i).is_some_and(|a| a.gone(i)));
+        if !gone.is_empty() {
+            self.timeline.set_applied(kept)?;
+        }
+        Ok(gone)
     }
 
     /// Dry run: what `apply` would do, without changing anything.

@@ -319,13 +319,20 @@ pub fn current() -> BTreeMap<String, CatalogApp> {
 
 /// The catalog built into this binary from `catalog/apps` at compile time.
 pub fn builtin() -> BTreeMap<String, CatalogApp> {
-    BUILTIN
-        .iter()
-        .map(|(file, text)| {
-            let app = parse(file, text).expect("catalog is validated by tests at build time");
-            (app.id.clone(), app)
+    // Parsed once: this is asked for on every scan, plan and page load.
+    static PARSED: std::sync::OnceLock<BTreeMap<String, CatalogApp>> = std::sync::OnceLock::new();
+    PARSED
+        .get_or_init(|| {
+            BUILTIN
+                .iter()
+                .map(|(file, text)| {
+                    let app =
+                        parse(file, text).expect("catalog is validated by tests at build time");
+                    (app.id.clone(), app)
+                })
+                .collect()
         })
-        .collect()
+        .clone()
 }
 
 /// Parse and validate one catalog file.

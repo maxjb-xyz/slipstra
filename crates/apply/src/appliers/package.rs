@@ -675,6 +675,18 @@ impl Applier for Packages {
         self.here_already(item)
     }
 
+    fn gone(&self, item: &Item) -> bool {
+        // Without a look at the system (installed apps, menu entries, commands) there's no
+        // telling: a package manager alone doesn't know apps installed by hand.
+        if self.found.is_none() || self.here_already(item) {
+            return false;
+        }
+        match self.choose(item) {
+            Ok((m, pkg)) => matches!(self.installed(m, &pkg), Ok(false)),
+            Err(_) => false,
+        }
+    }
+
     fn capture(&self, item: &Item) -> Result<Value> {
         if self.here_already(item) {
             // Never undone by uninstalling: Slipstra didn't install it.

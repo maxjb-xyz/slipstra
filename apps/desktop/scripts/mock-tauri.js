@@ -672,6 +672,7 @@
 
   const answers = {
     account: () => account,
+    agent_alive: () => "up",
     devices: () => devices,
     synced_items: () => sync,
     share_candidates: () => candidates,

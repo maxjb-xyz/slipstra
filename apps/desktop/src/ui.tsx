@@ -506,6 +506,18 @@ export function timeOnly(millis: number): string {
 const changeListeners = new Set<() => void>();
 let watching = false;
 
+let pendingNotify: ReturnType<typeof setTimeout> | undefined;
+
+/** Tell the pages, at most once per burst: a Move or a sync can report many changes in a
+ * row, and each page reload asks the agent for its data again. */
+function notifyChange() {
+  if (pendingNotify) return;
+  pendingNotify = setTimeout(() => {
+    pendingNotify = undefined;
+    for (const fn of changeListeners) fn();
+  }, 250);
+}
+
 async function watchAgent() {
   let since = 0;
   while (changeListeners.size > 0) {
@@ -514,7 +526,7 @@ async function watchAgent() {
       const seq = await invoke<number>("wait_for_change", { since });
       if (typeof seq === "number" && seq !== since) {
         since = seq;
-        for (const fn of changeListeners) fn();
+        notifyChange();
       } else if (Date.now() - started < 1000) {
         // An answer that came back at once with nothing new: don't spin.
         await new Promise((r) => setTimeout(r, 5000));

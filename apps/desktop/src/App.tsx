@@ -89,19 +89,19 @@ function useShared(): Shared {
   const [devices, setDevices] = useState<DeviceSummary[]>([]);
   const [sync, setSync] = useState<SyncedItems | null>(null);
   const [updates, setUpdates] = useState<AppUpdate[] | null>(null);
-  const [agentRunning, setAgentRunning] = useState(true);
+  const agentRunning = useAgentAlive();
 
   const reload = useCallback(() => {
+    // A failed answer here is not "the agent is down": that's useAgentAlive's call alone.
     invoke<AccountState | null>("account").then(
       (a) => {
         setAccount(a);
-        setAgentRunning(true);
         if (canSync(a)) {
           invoke<DeviceSummary[]>("devices").then(setDevices, () => {});
           invoke<SyncedItems>("synced_items").then(setSync, () => {});
         }
       },
-      () => setAgentRunning(false),
+      () => {},
     );
   }, []);
   const reloadUpdates = useCallback(() => {
@@ -117,6 +117,48 @@ function useShared(): Shared {
   useAgentChange(reload);
 
   return { account, devices, sync, updates, agentRunning, reload, reloadUpdates };
+}
+
+/** How long the agent must be unreachable before the app says it isn't running. */
+const DOWN_AFTER_MS = 12000;
+
+/**
+ * Whether the background agent is running, from a ping of its own rather than from whether
+ * some request failed. A single slow or failed ping (the agent restarting for an update, a
+ * busy moment) never shows the banner: only an agent that has been unreachable for
+ * DOWN_AFTER_MS does, and the first answer hides it again.
+ */
+function useAgentAlive(): boolean {
+  const [running, setRunning] = useState(true);
+  useEffect(() => {
+    let stopped = false;
+    let failingSince: number | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      let state: string;
+      try {
+        state = await invoke<string>("agent_alive");
+      } catch {
+        state = "down";
+      }
+      if (stopped) return;
+      if (state === "down") {
+        failingSince ??= Date.now();
+        if (Date.now() - failingSince >= DOWN_AFTER_MS) setRunning(false);
+      } else {
+        failingSince = null;
+        setRunning(true);
+      }
+      // Look again sooner while it's failing, so the banner goes as soon as it's back.
+      timer = setTimeout(check, failingSince === null ? 10000 : 2000);
+    };
+    void check();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, []);
+  return running;
 }
 
 export function App() {
@@ -140,6 +182,15 @@ function Shell() {
   const [closedFinish, setClosedFinish] = useState(false);
   const justMoved = !!move.overview?.progress.entryId && !closedFinish;
   const signedIn = canSync(shared.account);
+  // A new computer with a Move to review goes straight to it, once: it's the first thing to
+  // do here, and nothing is brought over until the person has gone through it.
+  const [shownMove, setShownMove] = useState(false);
+  useEffect(() => {
+    if (moveHere && !shownMove) {
+      setShownMove(true);
+      setPage("Move");
+    }
+  }, [moveHere, shownMove]);
   const waiting = shared.devices.filter((d) => d.status === "pending").length;
 
   const counts: Partial<Record<Page, number>> = {

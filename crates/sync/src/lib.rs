@@ -30,6 +30,9 @@ pub use replica::Replica;
 
 /// Largest ciphertext the hub accepts for one op (`apps/api/src/protocol.ts`).
 pub const MAX_CIPHERTEXT: usize = 256 * 1024;
+/// How often a quiet connection is checked (see `session`).
+const HEARTBEAT: Duration = Duration::from_secs(25);
+
 /// Keep one push message well under the WebSocket message limit of 1 MiB.
 const MAX_BATCH_BYTES: usize = 768 * 1024;
 
@@ -153,7 +156,13 @@ pub async fn run(
 ) {
     let mut backoff = Duration::from_secs(1);
     loop {
+        let started = std::time::Instant::now();
         let ended = session(&cfg, &vault, &replica, &on_change, &wake, &status).await;
+        // A connection that lasted was a good one: the next drop retries at once again,
+        // instead of waiting up to a minute while copies and changes pile up.
+        if started.elapsed() > HEARTBEAT * 2 {
+            backoff = Duration::from_secs(1);
+        }
         let (msg, wait) = match ended {
             Ended::Refused(m) => (m, Duration::from_secs(60)),
             Ended::Lost(m) => (m, backoff),
@@ -220,14 +229,24 @@ async fn session(
     }
     // Items in the push awaiting its ack. The hub answers in order on one socket.
     let mut in_flight: Option<Vec<Item>> = None;
-    let mut safety_pull = tokio::time::interval(Duration::from_secs(300));
-    safety_pull.tick().await;
+    // A pull every so often, which the hub always answers: it keeps the connection alive
+    // through routers and proxies that drop quiet ones, and shows a dead connection within
+    // a minute. Changes themselves arrive the moment they're pushed, not on this beat.
+    let mut heartbeat = tokio::time::interval(HEARTBEAT);
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    heartbeat.tick().await;
+    let mut last_heard = tokio::time::Instant::now();
 
     loop {
         // Push pending local edits when nothing is in flight.
         if in_flight.is_none() {
             let (batch, ops) = next_batch(vault, replica);
-            status.send_modify(|s| s.pending = lock(replica).pending().len());
+            let pending = lock(replica).pending().len();
+            status.send_if_modified(|s| {
+                let changed = s.pending != pending;
+                s.pending = pending;
+                changed
+            });
             if !batch.is_empty() {
                 if let Err(e) = tx.send(send(&ClientMessage::Push { ops: &ops })).await {
                     return Ended::Lost(e.to_string());
@@ -239,7 +258,10 @@ async fn session(
         let msg = tokio::select! {
             m = rx.next() => m,
             _ = wake.notified() => continue,
-            _ = safety_pull.tick() => {
+            _ = heartbeat.tick() => {
+                if last_heard.elapsed() > HEARTBEAT * 2 {
+                    return Ended::Lost("the connection went quiet".into());
+                }
                 let since = lock(replica).cursor();
                 if let Err(e) = tx.send(send(&ClientMessage::Pull { since })).await {
                     return Ended::Lost(e.to_string());
@@ -247,6 +269,7 @@ async fn session(
                 continue;
             }
         };
+        last_heard = tokio::time::Instant::now();
         let text = match msg {
             None => return Ended::Lost("connection closed".into()),
             Some(Err(e)) => return Ended::Lost(e.to_string()),
