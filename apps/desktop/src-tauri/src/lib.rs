@@ -373,6 +373,18 @@ async fn confirm_match(app: String, manager: String, package: String) -> Result<
     .map(drop)
 }
 
+/// Whether the agent answers: `up`, `busy` (it took the connection but is slow to answer)
+/// or `down` (nothing is listening). Only `down` means it isn't running; the app waits for
+/// several of those in a row before it says so.
+#[tauri::command]
+async fn agent_alive() -> &'static str {
+    match tokio::time::timeout(Duration::from_secs(4), slipstra_ipc::call(&Request::Ping)).await {
+        Ok(Ok(_)) => "up",
+        Ok(Err(_)) => "down",
+        Err(_) => "busy",
+    }
+}
+
 #[tauri::command]
 async fn agent_status() -> String {
     status_text().await
@@ -413,6 +425,7 @@ pub fn run() {
             window::window_material,
             add_folder,
             scan,
+            agent_alive,
             agent_status,
             timeline,
             undo,

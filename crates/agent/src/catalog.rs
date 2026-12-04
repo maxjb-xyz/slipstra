@@ -9,9 +9,12 @@ use tracing::{info, warn};
 
 use crate::State;
 
+/// How long after start to first look, when a verified copy is kept here already.
 const FIRST: Duration = Duration::from_secs(90);
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const RETRY: Duration = Duration::from_secs(30 * 60);
+/// How often a computer that isn't signed in yet looks again.
+const NOT_SIGNED_IN: Duration = Duration::from_secs(20);
 
 pub fn spawn(state: Arc<State>) {
     let Some(key) = slipstra_catalog::remote::signing_key() else {
@@ -20,27 +23,42 @@ pub fn spawn(state: Arc<State>) {
     };
     tokio::spawn(async move {
         let mut etag: Option<String> = None;
-        tokio::time::sleep(FIRST).await;
+        // A new computer has only the built-in catalog, which knows a few dozen apps: its
+        // Move would say most apps "aren't in the app catalog". Fetch at once there.
+        if slipstra_catalog::remote::load_cached(&state.data_dir, &key).is_some() {
+            wait(&state, FIRST).await;
+        }
         loop {
-            let wait = match refresh(&state, &key, &mut etag).await {
-                Ok(()) => EVERY,
+            let wait_for = match refresh(&state, &key, &mut etag).await {
+                Ok(true) => EVERY,
+                // Not signed in yet: there's no API to ask. Look again soon, and the moment
+                // sign-in finishes, instead of six hours from now.
+                Ok(false) => NOT_SIGNED_IN,
                 Err(e) => {
                     warn!(error = %e, "couldn't update the app catalog");
                     RETRY
                 }
             };
-            tokio::time::sleep(wait).await;
+            wait(&state, wait_for).await;
         }
     });
+}
+
+/// Sleep for `d`, or until something (a sign-in) asks for a refresh now.
+async fn wait(state: &State, d: Duration) {
+    tokio::select! {
+        _ = tokio::time::sleep(d) => {}
+        _ = state.catalog_kick.notified() => {}
+    }
 }
 
 async fn refresh(
     state: &Arc<State>,
     key: &[u8; 32],
     etag: &mut Option<String>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if state.account.state().ok().flatten().is_none() {
-        return Ok(()); // Not signed in: no API to ask yet.
+        return Ok(false); // Not signed in: no API to ask yet.
     }
     let Some(got) = state
         .account
@@ -48,7 +66,7 @@ async fn refresh(
         .await
         .map_err(|e| e.to_string())?
     else {
-        return Ok(()); // Unchanged, or none published yet.
+        return Ok(true); // Unchanged, or none published yet.
     };
     let generated =
         slipstra_catalog::remote::accept(&state.data_dir, &got.bytes, &got.signature, key)
@@ -70,5 +88,7 @@ async fn refresh(
         apps = generated.apps.len(),
         "app catalog updated"
     );
-    Ok(())
+    // The Move page shows what each app will be installed with: show it again.
+    state.touch();
+    Ok(true)
 }

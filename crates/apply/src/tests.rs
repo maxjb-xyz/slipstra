@@ -2151,3 +2151,54 @@ fn mac_store(places: &[(&str, &str, Option<&str>)]) -> Vec<u8> {
     Value::Dictionary(root).to_writer_binary(&mut out).unwrap();
     out
 }
+
+/// A system restored to an earlier state (a Snapper rollback) while Slipstra's own records
+/// stayed: the apps it installed are gone, though the record says they're here. They're
+/// looked for on the system and forgotten, so the next plan offers them again; nothing is
+/// installed by the check itself. Apps that are still here, or that can't be checked, stay.
+#[test]
+fn apps_gone_from_the_system_are_forgotten_not_trusted() {
+    let f = fixture();
+    let shell = Arc::new(FakeShell::default());
+    let packages = || {
+        Packages::new(Os::Macos, shell.clone(), catalog())
+            .with_found(Arc::new(|_| vec!["vscode".to_string()]))
+    };
+    let vscode = item("app:vscode", Category::App, json!({}));
+    let firefox = item("app:firefox", Category::App, json!({}));
+    let e = Engine::new(vec![Box::new(packages())], Timeline::open(&f.data).unwrap());
+    // Firefox installs; VS Code was here already.
+    let desired = vec![vscode.clone(), firefox.clone()];
+    e.apply(&desired, &ctx(), "move").unwrap();
+    assert_eq!(e.timeline().applied().unwrap().len(), 2);
+    assert!(e.plan(&desired, &ctx()).unwrap().is_empty());
+
+    // The rollback: Homebrew no longer has Firefox.
+    shell.answer("brew list --cask firefox", false, "");
+    let before = shell.calls().len();
+    let gone = e.forget_missing().unwrap();
+    assert_eq!(gone, vec![firefox.clone()]);
+    assert!(!shell.calls()[before..]
+        .iter()
+        .any(|c| c.contains("install")));
+    assert_eq!(e.timeline().applied().unwrap(), vec![vscode.clone()]);
+    // Firefox is planned again; VS Code isn't.
+    let plan = e.plan(&desired, &ctx()).unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0].item_id, "app:firefox");
+
+    // Without a look at the system, a missing package alone proves nothing.
+    let f2 = fixture();
+    let blind = Engine::new(
+        vec![Box::new(Packages::new(Os::Macos, shell.clone(), catalog()))],
+        Timeline::open(&f2.data).unwrap(),
+    );
+    blind
+        .adopt(
+            std::slice::from_ref(&firefox),
+            &ctx(),
+            &["app:firefox".into()],
+        )
+        .unwrap();
+    assert!(blind.forget_missing().unwrap().is_empty());
+}

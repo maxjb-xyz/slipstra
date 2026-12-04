@@ -1,0 +1,10 @@
+id: tailscale
+name: Tailscale
+homepage: https://tailscale.com/
+commands: [tailscale]
+packages:
+  winget: Tailscale.Tailscale
+  brew_cask: tailscale-app # was `tailscale`; the `tailscale` formula is the command line only
+  pacman: tailscale
+bundles: ["Tailscale.app"]
+sign_in: Sign in to Tailscale and approve this computer on your tailnet

@@ -130,6 +130,9 @@ async fn run() -> anyhow::Result<()> {
         moving: Mutex::new(moving::Progress::default()),
         draining: std::sync::atomic::AtomicBool::new(false),
         changes: tokio::sync::watch::channel(0).0,
+        account_refreshed: std::sync::atomic::AtomicU64::new(0),
+        installed_checked: tokio::sync::watch::channel(false).0,
+        catalog_kick: tokio::sync::Notify::new(),
     });
     // Scan once now, so My Setup has something to show the moment it opens.
     tokio::spawn({
@@ -142,6 +145,12 @@ async fn run() -> anyhow::Result<()> {
     saves::spawn(state.clone());
     catalog::spawn(state.clone());
     files::spawn_folder_rescan(state.clone());
+    // Look for what Slipstra installed here before syncing applies anything: the record may
+    // be older than the system (a restore, a reinstall).
+    tokio::spawn({
+        let state = state.clone();
+        async move { moving::check_installed(&state).await }
+    });
     // Start sync when signed in, and keep checking: a computer waiting for approval picks
     // up its key and starts syncing on its own.
     tokio::spawn({
@@ -158,6 +167,7 @@ async fn run() -> anyhow::Result<()> {
                     if before.map(|a| (a.status, a.has_vault))
                         != after.map(|a| (a.status, a.has_vault))
                     {
+                        state.catalog_kick.notify_one();
                         state.touch();
                     }
                 }
@@ -276,6 +286,13 @@ pub struct State {
     pub draining: std::sync::atomic::AtomicBool,
     /// Counts changes the app shows, so it can wait for the next one instead of polling.
     pub changes: tokio::sync::watch::Sender<u64>,
+    /// When the app's `Account` request last asked the server, in ms since the agent started.
+    account_refreshed: std::sync::atomic::AtomicU64,
+    /// Set once the apps Slipstra installed here have been looked for on the system at
+    /// start (see [`moving::check_installed`]). Nothing synced is applied before that.
+    pub installed_checked: tokio::sync::watch::Sender<bool>,
+    /// Wakes the catalog updater, e.g. right after this computer signs in.
+    pub catalog_kick: tokio::sync::Notify,
 }
 
 impl State {
@@ -286,6 +303,19 @@ impl State {
 
     pub fn draining(&self) -> bool {
         self.draining.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Whether the app's `Account` request may ask the server now; claims the slot if so.
+    fn account_refresh_due(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        const EVERY_MS: u64 = 60_000;
+        let now = self.started.elapsed().as_millis() as u64 + EVERY_MS;
+        let last = self.account_refreshed.load(Ordering::SeqCst);
+        now.saturating_sub(last) >= EVERY_MS
+            && self
+                .account_refreshed
+                .compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
     }
 }
 
@@ -325,8 +355,11 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 | Request::Recover { .. }
                 | Request::SignOut
         );
+        let before = changes_account.then(|| state.account.state().ok().flatten());
         let resp = handle(req, state.clone()).await;
-        if changes_account {
+        if changes_account && before != Some(state.account.state().ok().flatten()) {
+            // Just signed in, say: fetch the full app catalog now, not hours from now.
+            state.catalog_kick.notify_one();
             sync::reconcile(&state).await;
         }
         write_msg(&mut w, &resp).await?;
@@ -402,10 +435,14 @@ async fn handle(req: Request, state: Arc<State>) -> Response {
             | Request::Move
             | Request::Brief
             | Request::BriefAct { .. }
+            | Request::Account
     );
-    let before = state.account.state().ok().flatten().map(|a| a.status);
+    // Only a real change wakes the app. Reading the account used to count as a change, so
+    // every page reload woke every page again: an endless refresh loop.
+    let account = |s: &State| s.account.state().ok().flatten().map(|a| to_value(&a));
+    let before = account(&state);
     let resp = handle_inner(req, state.clone()).await;
-    let after = state.account.state().ok().flatten().map(|a| a.status);
+    let after = account(&state);
     if !reads || before != after {
         state.touch();
     }
@@ -498,17 +535,22 @@ async fn handle_inner(req: Request, state: Arc<State>) -> Response {
             }
         }
         Request::Account => {
-            let refreshed = match state.account.state() {
-                Ok(Some(_)) => state.account.refresh().await.map(Some),
-                other => other,
-            };
-            match refreshed {
+            // The app asks for this on every page change and every agent change. Asking the
+            // server each time (and the keychain behind it) is what made the app crawl, so
+            // the server is asked at most once a minute; a computer waiting for approval is
+            // refreshed every few seconds by the loop in `run` instead.
+            let due = state.account_refresh_due();
+            let known = state.account.state();
+            if let (true, Ok(Some(_))) = (due, &known) {
+                if let Err(e) = state.account.refresh().await {
+                    // Offline or the server had a bad moment: show what we know. The app
+                    // must never read a failed refresh as "the agent isn't running".
+                    warn!(error = %e, "couldn't refresh the account; showing the saved state");
+                }
+            }
+            match state.account.state() {
                 Ok(s) => Response::Account {
                     state: to_value(&s),
-                },
-                // Offline: show what we know.
-                Err(slipstra_account::AccountError::Network(_)) => Response::Account {
-                    state: to_value(&state.account.state().ok().flatten()),
                 },
                 Err(e) => error(e),
             }
@@ -620,8 +662,15 @@ async fn handle_inner(req: Request, state: Arc<State>) -> Response {
                 Ok(r) => r,
                 Err(e) => return error(e),
             };
-            let mut candidates =
-                slipstra_scan::share::candidates(&report, &slipstra_catalog::current());
+            // Matching thousands of catalog apps is real work: off the async threads.
+            let mut candidates = match tokio::task::spawn_blocking(move || {
+                slipstra_scan::share::candidates(&report, &slipstra_catalog::current())
+            })
+            .await
+            {
+                Ok(c) => c,
+                Err(e) => return error(e),
+            };
             if let Some(rt) = state.sync.lock().await.as_ref() {
                 let r = rt.replica.lock().unwrap_or_else(|p| p.into_inner());
                 slipstra_scan::share::mark_synced(&mut candidates, r.items());

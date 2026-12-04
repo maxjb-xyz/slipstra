@@ -60,9 +60,15 @@ pub fn set_stage(data_dir: &Path, stage: Stage) {
     }
 }
 
-/// Whether an apply from `source` should wait for the person's review. Decides the stage the
-/// first time it's asked.
-pub fn holds(state: &State, items: &[Item], source: &str) -> bool {
+/// Whether an apply from `source` must wait for the person's review of the Move.
+///
+/// A computer applies synced changes on its own only once it is `done`: after the person
+/// went through its Move, or when it already has everything the profile brings (the
+/// computer the profile came from). Until then nothing is applied, whatever asks: a sync,
+/// or a change made on the desktop. The stage is decided from a dry run of the whole
+/// profile, never from the first batch that arrives (which may hold only clipboard copies,
+/// and once made a new computer start installing on its own).
+pub async fn holds(state: &Arc<State>, items: &[Item], source: &str) -> bool {
     if source == "move" {
         return false;
     }
@@ -70,23 +76,104 @@ pub fn holds(state: &State, items: &[Item], source: &str) -> bool {
         Some(Stage::Done) => false,
         Some(Stage::Review) => true,
         None => {
-            let nothing_here = state
+            let wanted = for_engine(items.to_vec());
+            let s = state.clone();
+            let planned = tokio::task::spawn_blocking(move || {
+                let engine = s.engine.lock().unwrap_or_else(|p| p.into_inner());
+                engine.plan(&wanted, &s.ctx)
+            })
+            .await;
+            let steps = match planned {
+                Ok(Ok(steps)) => steps,
+                Ok(Err(e)) => {
+                    warn!(error = %e, "couldn't plan the Move; holding");
+                    return true;
+                }
+                Err(e) => {
+                    warn!(error = %e, "couldn't plan the Move; holding");
+                    return true;
+                }
+            };
+            let brings = !slipstra_core::layers::effective(&for_engine(items.to_vec()), &state.ctx)
+                .is_empty();
+            let has_applied = state
                 .timeline
                 .applied()
-                .map(|a| a.is_empty())
+                .map(|a| !a.is_empty())
                 .unwrap_or(false);
-            let brings_something = !slipstra_core::layers::effective(items, &state.ctx).is_empty();
-            let review = source == "sync" && nothing_here && brings_something;
-            set_stage(
-                &state.data_dir,
-                if review { Stage::Review } else { Stage::Done },
-            );
-            if review {
-                info!("a new computer: waiting for the person to review the Move");
+            match decide(brings, has_applied, &steps) {
+                Decision::Review => {
+                    set_stage(&state.data_dir, Stage::Review);
+                    info!(
+                        steps = steps.len(),
+                        "a new computer: waiting for the person to review the Move"
+                    );
+                    state.touch();
+                    true
+                }
+                Decision::Done => {
+                    set_stage(&state.data_dir, Stage::Done);
+                    info!("this computer has the profile already: syncing as usual");
+                    false
+                }
+                Decision::Wait => true,
             }
-            review
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Decision {
+    Review,
+    Done,
+    /// Nothing that would run here yet: hold, and decide when more arrives.
+    Wait,
+}
+
+/// The stage of a computer that hasn't had one yet, from a dry run of the profile.
+fn decide(brings: bool, has_applied: bool, steps: &[PlannedStep]) -> Decision {
+    let would_run = steps.iter().any(|s| s.skip.is_none());
+    if would_run {
+        // Something would change here: the person reviews it first.
+        Decision::Review
+    } else if brings && (steps.is_empty() || has_applied) {
+        // Everything is here already: the computer the profile came from.
+        Decision::Done
+    } else {
+        Decision::Wait
+    }
+}
+
+/// At start, look on the system for the apps Slipstra recorded as installed here, before
+/// anything synced is applied. Ones that are gone (a system restore such as a Snapper
+/// rollback, a reinstall, an uninstall by hand) are forgotten, and the Move is offered again
+/// so the person decides whether they come back: they're never reinstalled on their own.
+pub async fn check_installed(state: &Arc<State>) {
+    let s = state.clone();
+    let gone = tokio::task::spawn_blocking(move || {
+        s.engine
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .forget_missing()
+    })
+    .await;
+    match gone {
+        Ok(Ok(gone)) if !gone.is_empty() => {
+            let ids: Vec<&str> = gone.iter().map(|i| i.id.as_str()).collect();
+            info!(
+                ?ids,
+                "apps Slipstra installed here are gone: offering the Move again"
+            );
+            if stage(&state.data_dir) == Some(Stage::Done) {
+                set_stage(&state.data_dir, Stage::Review);
+            }
+            state.touch();
+        }
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => warn!(error = %e, "couldn't check the apps installed here"),
+        Err(e) => warn!(error = %e, "couldn't check the apps installed here"),
+    }
+    state.installed_checked.send_replace(true);
 }
 
 /// Items the engine applies: not clipboard history or conflict records.
@@ -353,6 +440,41 @@ async fn run(state: Arc<State>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn step(skip: Option<&str>) -> PlannedStep {
+        PlannedStep {
+            item_id: "app:firefox".into(),
+            action: slipstra_core::plan::Action::Add,
+            description: "install Firefox".into(),
+            skip: skip.map(String::from),
+        }
+    }
+
+    #[test]
+    fn a_new_computer_never_applies_before_the_review() {
+        // Something would install: review first.
+        assert_eq!(decide(true, false, &[step(None)]), Decision::Review);
+        assert_eq!(decide(true, true, &[step(None)]), Decision::Review);
+        // The first batch held only clipboard copies: wait, don't decide (this used to mark
+        // the computer done, so the next batch installed everything unasked).
+        assert_eq!(decide(false, false, &[]), Decision::Wait);
+        // Only things that can't happen here, on a computer with nothing applied: wait.
+        assert_eq!(
+            decide(true, false, &[step(Some("not on Linux"))]),
+            Decision::Wait
+        );
+    }
+
+    #[test]
+    fn the_computer_the_profile_came_from_syncs_as_usual() {
+        // Everything is here already (recorded when its switches were turned on).
+        assert_eq!(decide(true, true, &[]), Decision::Done);
+        assert_eq!(decide(true, false, &[]), Decision::Done);
+        assert_eq!(
+            decide(true, true, &[step(Some("not on Linux"))]),
+            Decision::Done
+        );
+    }
 
     #[test]
     fn stage_round_trips() {

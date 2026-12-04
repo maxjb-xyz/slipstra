@@ -117,7 +117,14 @@ pub async fn apply(state: Arc<State>, mut items: Vec<Item>, source: &'static str
     }
     crate::clipboard::deliver(&state, &items);
     items.retain(|i| !crate::clipboard::not_for_engine(i) && !conflict::is_conflict(i));
-    if crate::moving::holds(&state, &items, source) {
+    // What the agent recorded as installed here is checked against the system at start;
+    // apply nothing on the strength of the record before that.
+    let _ = state
+        .installed_checked
+        .subscribe()
+        .wait_for(|checked| *checked)
+        .await;
+    if crate::moving::holds(&state, &items, source).await {
         return;
     }
     crate::files::prefetch(&state, &items).await;
@@ -363,8 +370,16 @@ pub async fn reconcile(state: &Arc<State>) {
         let state = state.clone();
         let mut rx = rx.clone();
         tokio::spawn(async move {
+            // Only what the app shows: connected or not, and how many changes wait to go.
+            // The time of the last sync changes on every heartbeat and isn't worth a reload.
+            let shown = |s: &Status| (s.connected, s.pending, s.last_error.clone());
+            let mut last = shown(&rx.borrow());
             while rx.changed().await.is_ok() {
-                state.touch();
+                let now = shown(&rx.borrow_and_update());
+                if now != last {
+                    last = now;
+                    state.touch();
+                }
             }
         });
     }
